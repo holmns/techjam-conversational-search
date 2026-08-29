@@ -28,6 +28,11 @@ class PriorIndex:
         self.by_category: dict[str, list[int]] = defaultdict(list)
         for doc, category in enumerate(catalog.categories):
             self.by_category[category].append(doc)
+        # Global popularity ordering, used to back-fill a recommendation list
+        # when hard evidence has narrowed the pool below the requested depth.
+        self.popular_order: list[int] = sorted(
+            range(catalog.size), key=lambda doc: -self.popularity[doc]
+        )[:2000]
 
     def category_pool(self, category: str | None) -> list[int] | None:
         if not category:

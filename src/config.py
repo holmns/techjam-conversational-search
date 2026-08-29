@@ -79,8 +79,11 @@ class Config:
 
     # --- retrieval fusion ---------------------------------------------
     # Lane weights are per-route; the router picks the row at runtime.
-    w_buying: dict = field(default_factory=lambda: {"exact": 6.0, "lexical": 1.0, "dense": 1.4, "prior": 1.0})
-    w_browsing: dict = field(default_factory=lambda: {"exact": 6.0, "lexical": 0.7, "dense": 2.0, "prior": 1.6})
+    # Popularity carries far more signal than lexical overlap once constraint
+    # evidence has been applied, so the prior weight is deliberately large. The
+    # curve is flat from ~8 to ~32; 16 sits in the middle of that plateau.
+    w_buying: dict = field(default_factory=lambda: {"exact": 6.0, "lexical": 1.0, "dense": 1.4, "prior": 16.0})
+    w_browsing: dict = field(default_factory=lambda: {"exact": 6.0, "lexical": 0.7, "dense": 2.0, "prior": 16.0})
     popularity_alpha: float = field(default_factory=lambda: _env_float("TECHJAM_POP_ALPHA", 32.0))
     slot_decay: float = field(default_factory=lambda: _env_float("TECHJAM_SLOT_DECAY", 0.55))
 

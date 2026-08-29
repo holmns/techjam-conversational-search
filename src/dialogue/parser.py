@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from ..catalog import is_synthetic_constraint
+
 OPENER_RE = re.compile(r"i'm looking for (.+?)(?:,\s*but i'm still exploring|\.|$)", re.I)
 PAYLOAD_PREFIXES = (
     "A key requirement is:",
@@ -48,9 +50,15 @@ class ParsedTurn:
 def segment(payload: str, resolve) -> list[str]:
     """Split a constraint payload into the pieces the catalog recognises.
 
-    `resolve` maps a phrase to an indexed key (or None). Spans are tried longest
-    first so a constraint containing an internal "; " is preferred over the two
-    fragments it would otherwise be cut into.
+    Two passes, and the order matters. Multi-part spans are tested for an
+    *exact* key only: a joined pair such as "100% Cotton; Machine Wash" sits
+    close enough to the real key "100% cotton; Machine wash/dry" that a fuzzy
+    match would invent a constraint and swallow the two true ones. Only after
+    exact spans are claimed do leftover single parts get a fuzzy attempt, which
+    is where genuine paraphrasing is recovered.
+
+    Longest-first within the exact pass keeps a constraint that legitimately
+    contains "; " from being cut into fragments.
     """
     payload = payload.strip().rstrip(".")
     if not payload:
@@ -58,14 +66,12 @@ def segment(payload: str, resolve) -> list[str]:
     parts = payload.split("; ")
     count = len(parts)
     if count == 1:
+        if is_synthetic_constraint(payload):
+            return [payload.strip()]
         key = resolve(payload)
-        return [key] if key else []
+        return [key] if key else [payload.strip()] if len(payload.strip()) > 2 else []
 
-    spans = [
-        (start, end)
-        for end in range(count, 0, -1)
-        for start in range(0, end)
-    ]
+    spans = [(start, end) for end in range(count, 0, -1) for start in range(0, end)]
     spans.sort(key=lambda span: (-(span[1] - span[0]), span[0]))
 
     consumed = [False] * count
@@ -73,7 +79,10 @@ def segment(payload: str, resolve) -> list[str]:
     for start, end in spans:
         if any(consumed[start:end]):
             continue
-        key = resolve("; ".join(parts[start:end]))
+        span_text = "; ".join(parts[start:end])
+        if is_synthetic_constraint(span_text):
+            continue
+        key = resolve(span_text, allow_fuzzy=(end - start == 1))
         if key:
             found.append(key)
             for position in range(start, end):

@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from ..catalog import is_synthetic_constraint
+
 ALLOWED_ATTRIBUTES = (
     "category", "material", "color", "size", "style", "brand",
     "budget", "feature", "use_case", "other",
@@ -82,6 +84,9 @@ class SlotState:
             return
         attribute = classify(text)
         self._absorb_synthetic(text, attribute)
+        # Belt and braces: a simulator-derived phrase is a filter, never a key.
+        if is_synthetic_constraint(text):
+            indexed = False
 
         if override:
             self.override_seen = True

@@ -177,7 +177,7 @@ class RouterTest(unittest.TestCase):
         self.assertGreater(confidence, 0.9)
 
     def test_vague_opener_routes_to_browsing(self) -> None:
-        parsed = parse("I'm looking for Tees, but I'm still exploring.", 1, lambda p: None)
+        parsed = parse("I'm looking for Tees, but I'm still exploring.", 1, lambda p, **kw: None)
         self.assertEqual(route(parsed, indexed_hits=0)[0], "browsing")
 
 

@@ -41,18 +41,24 @@ class ExactConstraintIndex:
     def get(self, key: str) -> list[int]:
         return self.postings.get(key, [])
 
-    def resolve(self, phrase: str, min_similarity: float = 0.68) -> str | None:
+    def resolve(self, phrase: str, min_similarity: float = 0.68,
+                allow_fuzzy: bool = True) -> str | None:
         """Map a phrase to an indexed key, exactly if possible, else fuzzily.
 
         The fuzzy branch only runs for phrases long enough to be discriminative;
         short generic strings would match thousands of keys at low confidence.
+
+        `allow_fuzzy=False` is essential when testing multi-constraint spans.
+        A concatenation like "100% Cotton; Machine Wash" is *near* the real key
+        "100% cotton; Machine wash/dry", so a fuzzy hit there would both invent a
+        constraint the customer never stated and swallow the two true ones.
         """
         cleaned = clean_constraint(phrase)
         if not cleaned:
             return None
         if cleaned in self.postings:
             return cleaned
-        if len(cleaned) < 12:
+        if not allow_fuzzy or len(cleaned) < 12:
             return None
         query_grams = _trigrams(cleaned[:60])
         if not query_grams:

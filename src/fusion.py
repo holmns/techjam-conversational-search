@@ -73,6 +73,38 @@ class FusionRanker:
             return category_pool, False
         return None, False
 
+    def _backfill(self, ordered: list[int], limit: int, state: SlotState,
+                  soft: dict[int, float]) -> list[int]:
+        """Widen the list when hard evidence narrowed it below the emit depth.
+
+        A constraint intersection can collapse to a single document that is
+        simply wrong -- one bad key is enough. Emitting that alone guarantees a
+        miss for the rest of the session, so the tail is back-filled from the
+        stated category and then from global popularity. Costs nothing when the
+        pool is already deep, and turns a guaranteed miss into nine more chances.
+        """
+        if len(ordered) >= limit:
+            return ordered
+        seen = set(ordered)
+        result = list(ordered)
+        category_pool = self.priors.category_pool(state.category)
+        if category_pool:
+            extras = sorted(
+                (doc for doc in category_pool if doc not in seen),
+                key=lambda doc: -(soft.get(doc, 0.0) + self.priors.popularity_norm[doc]),
+            )
+            for doc in extras[: limit - len(result)]:
+                result.append(doc)
+                seen.add(doc)
+        if len(result) < limit:
+            for doc in self.priors.popular_order:
+                if doc not in seen:
+                    result.append(doc)
+                    seen.add(doc)
+                    if len(result) >= limit:
+                        break
+        return result
+
     # -------------------------------------------------------------- ranking
     def rank(self, state: SlotState, top_k: int, route: str = "buying",
              confidence: float = 0.9, want: int | None = None) -> Ranked:
@@ -159,6 +191,7 @@ class FusionRanker:
                 ambiguity += 1
 
         limit = want if want is not None else max(top_k, self.config.rerank_pool)
+        ordered = self._backfill(ordered, limit, state, soft)
         return Ranked(
             docs=ordered[:limit],
             scores=soft,

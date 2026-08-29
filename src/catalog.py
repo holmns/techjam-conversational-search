@@ -39,6 +39,20 @@ def clean_constraint(value: str, limit: int = CONSTRAINT_LIMIT) -> str:
     return re.sub(r"\s+", " ", value).strip(" -;,.\t\n")[:limit].rstrip()
 
 
+# Forms the simulator *derives* rather than quotes: a bare material word, a
+# "color: x" tag, a "budget around $x" note. These never appear as catalog keys,
+# so resolving them against the exact index is always wrong -- and the fuzzy
+# matcher is case-insensitive, so "color: black" happily lands on a literal
+# details key "Color: Black" belonging to a different set of products.
+SYNTHETIC_PREFIXES = ("color:", "budget around $")
+
+
+def is_synthetic_constraint(value: str) -> bool:
+    """True when a phrase is simulator-derived rather than quoted from a product."""
+    lowered = value.strip().lower()
+    return lowered in MATERIALS or lowered.startswith(SYNTHETIC_PREFIXES)
+
+
 def flatten_values(value: object) -> list[str]:
     """Replica of the evaluator's `_flatten_values`."""
     if isinstance(value, dict):
