@@ -9,7 +9,7 @@ system, and this harness measures exactly how fragile.
 It reuses the evaluator's own simulator and scoring, and rewrites only the text
 handed to the agent. Ground truth, disclosure policy, and metrics are untouched.
 
-    python3 -m scripts.stress_paraphrase --levels 0,1,2
+    python3 -m submission.scripts.stress_paraphrase --levels 0,1,2
 
 Levels
     0  verbatim (matches the official evaluator)
@@ -38,8 +38,8 @@ from evaluator.local_evaluator import (
     load_jsonl,
     normalize_recommendations,
 )
-from src.agent import Agent
-from src.config import Config
+from submission.src.agent import Agent
+from submission.src.config import Config
 
 # --- level 1: reword the template scaffolding ---------------------------
 TEMPLATE_REWRITES = [
@@ -168,7 +168,7 @@ def main() -> int:
     parser.add_argument("--dataset", default="data/public_set.jsonl")
     parser.add_argument("--levels", default="0,1,2")
     parser.add_argument("--limit", type=int, default=0)
-    parser.add_argument("--output", default="docs/paraphrase_stress.json")
+    parser.add_argument("--output", default="submission/docs/paraphrase_stress.json")
     args = parser.parse_args()
 
     samples = load_jsonl(args.dataset)

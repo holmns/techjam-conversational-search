@@ -10,7 +10,12 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+# submission/src/config.py -> submission/src -> submission -> repository root.
+# The catalog, the .env file and the embedding cache all live at the repository
+# root, outside the submission bundle, so this walks up past both levels.
+PACKAGE_ROOT = Path(__file__).resolve().parent
+SUBMISSION_ROOT = PACKAGE_ROOT.parent
+REPO_ROOT = SUBMISSION_ROOT.parent
 
 
 def load_dotenv(path: str | Path = REPO_ROOT / ".env") -> None:

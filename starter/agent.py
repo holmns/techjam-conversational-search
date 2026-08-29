@@ -1,15 +1,11 @@
-"""Submission entry point.
+"""Harness shim: exposes the submission's `Agent` where the evaluator expects it.
 
-The organizer harness imports `Agent` from here. The implementation lives in
-`src/`; this module only wires it up so the required interface stays obvious.
-
-    reset(session_id, user_profile) -> None
-    respond(session_id, user_message, turn, top_k) -> dict
-
-See README.md for setup, model choice, cost, and latency disclosure.
+`evaluator/local_evaluator.py` imports `Agent` from this module, so this keeps
+`python3 -m evaluator.local_evaluator` working unchanged. The submission bundle
+and its own entry point live in `submission/` — see `submission/agent.py`.
 """
 from __future__ import annotations
 
-from src.agent import Agent
+from submission.agent import Agent
 
 __all__ = ["Agent"]

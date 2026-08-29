@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import unittest
 
-from src.catalog import Catalog, clean_constraint, coarse_category, tokenize
-from src.dialogue.clarify import choose_question, expected_gain
-from src.dialogue.parser import KIND_DEFLECT, KIND_NO_PREFERENCE, KIND_OVERRIDE, parse, segment
-from src.dialogue.memory import distil, rating_bias
-from src.dialogue.router import route
-from src.dialogue.slots import SlotState, classify
-from src.indexes.exact import ExactConstraintIndex
-from src.indexes.lexical import BM25Index
-from src.indexes.priors import PriorIndex
+from submission.src.catalog import Catalog, clean_constraint, coarse_category, tokenize
+from submission.src.dialogue.clarify import choose_question, expected_gain
+from submission.src.dialogue.parser import KIND_DEFLECT, KIND_NO_PREFERENCE, KIND_OVERRIDE, parse, segment
+from submission.src.dialogue.memory import distil, rating_bias
+from submission.src.dialogue.router import route
+from submission.src.dialogue.slots import SlotState, classify
+from submission.src.indexes.exact import ExactConstraintIndex
+from submission.src.indexes.lexical import BM25Index
+from submission.src.indexes.priors import PriorIndex
 
 
 def make_catalog() -> Catalog:

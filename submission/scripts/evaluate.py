@@ -1,7 +1,7 @@
 """Run the public-set evaluator against the agent and report metrics + cost.
 
-    python3 -m scripts.evaluate                # full pipeline
-    TECHJAM_USE_LLM_MESSAGE=0 python3 -m scripts.evaluate   # skip unscored text
+    python3 -m submission.scripts.evaluate                # full pipeline
+    TECHJAM_USE_LLM_MESSAGE=0 python3 -m submission.scripts.evaluate   # skip unscored text
 """
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ import time
 from pathlib import Path
 
 from evaluator.local_evaluator import catalog_index, evaluate, load_jsonl
-from src.agent import Agent
-from src.config import CONFIG
+from submission.src.agent import Agent
+from submission.src.config import CONFIG
 
 
 def main() -> int:

@@ -3,8 +3,8 @@
 Runs the public set under several configurations and prints a comparison table.
 Configurations that need no network run first so a partial run is still useful.
 
-    python3 -m scripts.ablate
-    python3 -m scripts.ablate --only core,full --limit 60
+    python3 -m submission.scripts.ablate
+    python3 -m submission.scripts.ablate --only core,full --limit 60
 """
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ import time
 from pathlib import Path
 
 from evaluator.local_evaluator import catalog_index, evaluate, load_jsonl
-from src.agent import Agent
-from src.config import Config
+from submission.src.agent import Agent
+from submission.src.config import Config
 
 # name -> (description, config overrides)
 CONFIGURATIONS: dict[str, tuple[str, dict]] = {
@@ -82,7 +82,7 @@ def main() -> int:
     parser.add_argument("--dataset", default="data/public_set.jsonl")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--only", default="")
-    parser.add_argument("--output", default="docs/ablation.json")
+    parser.add_argument("--output", default="submission/docs/ablation.json")
     args = parser.parse_args()
 
     samples = load_jsonl(args.dataset)

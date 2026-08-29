@@ -4,6 +4,10 @@ A multi-turn shopping agent that finds a hidden target product in a 50,000-item
 Amazon catalog. Hybrid retrieval over four lanes, expected-information-gain
 clarification, and gated LLM stages on OpenRouter.
 
+**Entry point:** `submission/agent.py` exports `Agent`.
+**Python:** 3.10+ (developed on 3.14). **Dependencies:** `numpy` only.
+**Network:** optional — see §6.
+
 **Public-set result: `TechnicalScore 0.9718` — Hit Rate@10 `1.0000`, MRR `0.9746`, MTTC `2.03`.**
 Baseline starter scores `0.1067`.
 
@@ -120,7 +124,7 @@ is sent on turn 3 or 4; 3.70 is close to that floor, not a retrieval failure.
 The structural ceiling is `0.9825` — perfect hit rate and MRR at the protocol's
 own earliest-conversion floor of MTTC 1.88. This agent reaches **98.9%** of it.
 
-### Ablation (`python3 -m scripts.ablate`)
+### Ablation (`python3 -m submission.scripts.ablate`)
 
 | Configuration | Score | HR@10 | MRR | MTTC | s/turn | cost |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -145,7 +149,7 @@ paraphrase. §4 measures what happens when it does.
 
 ## 4. Paraphrase stress test
 
-`python3 -m scripts.stress_paraphrase` reuses the evaluator's own simulator and
+`python3 -m submission.scripts.stress_paraphrase` reuses the evaluator's own simulator and
 scoring and rewrites only the text handed to the agent. Ground truth and
 disclosure policy are untouched.
 
@@ -207,36 +211,68 @@ measurement after: 2 worse, 1 better, 42 unchanged.
 
 ## 6. Setup and reproduction
 
-Python 3.10+. Only `numpy` is required beyond the standard library.
+### Package layout
 
-```bash
-pip install -r requirements.txt
-
-# catalog (see main README for the release download)
-gzip -dk catalog.jsonl.gz && mv catalog.jsonl data/catalog.jsonl
-
-# credentials - never committed
-cp .env.example .env && echo "OPEN_ROUTER_API_KEY=sk-or-..." >> .env
-
-# one-off: embed the catalog (109 s, $0.05, cached to data/cache/)
-python3 -m scripts.build_embeddings
-
-# score the public set
-python3 -m scripts.evaluate
-
-# supporting evidence
-python3 -m scripts.ablate
-python3 -m scripts.stress_paraphrase
-python3 -m scripts.demo --scenario intent_override
-python3 -m unittest discover -s tests
+```text
+submission/
+  agent.py            entry point - exports Agent
+  requirements.txt    numpy only
+  README.md           this file (method, models, cost, limitations)
+  src/                implementation
+    agent.py            orchestrator: parse -> state -> retrieve -> clarify -> emit
+    config.py           every tunable, all overridable by environment variable
+    catalog.py          catalog loading + evaluator-identical normalization
+    fusion.py           tiered ranking and lane fusion
+    llm.py              gated LLM stages (extract / rerank / message)
+    openrouter.py       stdlib HTTP client, retries, usage metering, embed cache
+    indexes/            exact.py  lexical.py  priors.py  dense.py
+    dialogue/           parser.py  slots.py  router.py  clarify.py  memory.py
+  scripts/            build_embeddings · evaluate · ablate · demo · stress_paraphrase
+  tests/              26 unit tests
+  docs/               ablation + paraphrase-stress result files
 ```
 
-The organizer harness imports `Agent` from `starter/agent.py`, which is a thin
-re-export of `src.agent.Agent`.
+`starter/agent.py` at the repository root is a one-line shim re-exporting this
+`Agent`, so the stock harness command keeps working unchanged.
+
+### Install and run
+
+Python 3.10 or later. Only `numpy` is required beyond the standard library.
+
+```bash
+pip install -r submission/requirements.txt
+
+# catalog (see the challenge README for the release download)
+gzip -dk catalog.jsonl.gz && mv catalog.jsonl data/catalog.jsonl
+
+# credentials - never committed. Optional: omit for offline mode.
+cp .env.example .env && echo "OPEN_ROUTER_API_KEY=sk-or-..." >> .env
+
+# one-off: embed the catalog (109 s, $0.05, cached under data/cache/)
+python3 -m submission.scripts.build_embeddings
+```
+
+**One command to run the agent in the official harness:**
+
+```bash
+python3 -m evaluator.local_evaluator
+```
+
+Supporting evidence:
+
+```bash
+python3 -m submission.scripts.evaluate            # scored run + cost/latency profile
+python3 -m submission.scripts.ablate              # per-lane contribution
+python3 -m submission.scripts.stress_paraphrase   # robustness under rewording
+python3 -m submission.scripts.demo --scenario intent_override
+python3 -m unittest discover -s submission/tests -t .
+```
+
+All commands run from the repository root.
 
 ### Configuration
 
-Every knob lives in `src/config.py` and can be overridden by environment
+Every knob lives in `submission/src/config.py` and can be overridden by environment
 variable — no code edits needed inside the harness.
 
 | Variable | Default | Effect |
@@ -248,8 +284,30 @@ variable — no code edits needed inside the harness.
 | `TECHJAM_EMBED_MODEL` | `baai/bge-m3` | embedding model |
 | `TECHJAM_CHAT_MODEL` | `google/gemini-2.5-flash-lite` | chat model |
 
-**Setting all four switches to `0` yields a fully offline agent that needs no
-network and still scores `0.9718`.**
+### Network access disclosure
+
+**This submission does not require network access.** It runs in either mode:
+
+| Mode | Trigger | Score | Cost |
+| --- | --- | ---: | ---: |
+| Offline | `OPEN_ROUTER_API_KEY` unset, **or** all four `TECHJAM_USE_*` set to `0` | `0.9718` | $0 |
+| Full | key present (default) | `0.9709` | $0.0001/session |
+
+The offline path is not a degraded stub — it is the same retrieval core, and on
+the public set it scores *marginally higher* than the full pipeline (§3). The
+LLM and embedding lanes earn their place under paraphrase (§4), not on the clean
+simulator.
+
+The fallback is automatic, not a separate code path: every remote call returns
+`None` on failure and its caller proceeds deterministically, so a missing key,
+a revoked credential, a timeout, or a blocked egress all degrade to the offline
+behaviour without raising. Measured 0 errors across 513 calls in the scored run.
+
+The one prerequisite for the dense lane is that `python3 -m
+submission.scripts.build_embeddings` has been run once while online; the cached
+vectors under `data/cache/` are then read from disk with no further calls. If
+the cache is absent and the network is unavailable, the dense lane disables
+itself and the agent runs the offline path.
 
 ---
 

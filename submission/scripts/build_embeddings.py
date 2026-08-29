@@ -3,17 +3,17 @@
 Run once before evaluation. Subsequent runs load the cache and make zero
 embedding calls for the catalog.
 
-    python3 -m scripts.build_embeddings
+    python3 -m submission.scripts.build_embeddings
 """
 from __future__ import annotations
 
 import sys
 import time
 
-from src.catalog import load_catalog
-from src.config import CONFIG
-from src.indexes.dense import DenseIndex
-from src.openrouter import OpenRouterClient
+from submission.src.catalog import load_catalog
+from submission.src.config import CONFIG
+from submission.src.indexes.dense import DenseIndex
+from submission.src.openrouter import OpenRouterClient
 
 
 def main() -> int:

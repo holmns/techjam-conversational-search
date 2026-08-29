@@ -34,16 +34,17 @@ Verify the downloaded file using the published `SHA256SUMS` file.
 
 ## Our Submission
 
-The team's agent lives in `src/`, exported through `starter/agent.py`. Full
-architecture, measured results, ablations, and cost/latency disclosure:
-**[`README_AGENT.md`](README_AGENT.md)**.
+The submission bundle is `submission/`, entry point `submission/agent.py`.
+`starter/agent.py` is a shim re-exporting it, so the stock harness command works
+unchanged. Full architecture, measured results, ablations, and cost/latency
+disclosure: **[`submission/README.md`](submission/README.md)**.
 
 ```bash
-pip install -r requirements.txt
-cp .env.example .env          # add OPEN_ROUTER_API_KEY
-python3 -m scripts.build_embeddings   # one-off, ~109s, $0.05
-python3 -m scripts.evaluate           # score the public set
-python3 -m scripts.demo               # narrated multi-turn session
+pip install -r submission/requirements.txt
+cp .env.example .env                             # optional - runs offline without it
+python3 -m submission.scripts.build_embeddings   # one-off, ~109s, $0.05
+python3 -m evaluator.local_evaluator             # official harness
+python3 -m submission.scripts.demo               # narrated multi-turn session
 ```
 
 Public set: `TechnicalScore 0.9718` (Hit Rate@10 `1.0000`, MRR `0.9746`,

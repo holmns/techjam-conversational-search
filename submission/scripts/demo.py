@@ -3,9 +3,9 @@
 Prints the conversation alongside the agent's internal state so the retrieval
 decisions are visible, not just the final answer.
 
-    python3 -m scripts.demo                     # first buying session
-    python3 -m scripts.demo --scenario browsing
-    python3 -m scripts.demo --sample public_0002
+    python3 -m submission.scripts.demo                     # first buying session
+    python3 -m submission.scripts.demo --scenario browsing
+    python3 -m submission.scripts.demo --sample public_0002
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from evaluator.local_evaluator import (
     load_jsonl,
     normalize_recommendations,
 )
-from src.agent import Agent
+from submission.src.agent import Agent
 
 BOLD, DIM, GREEN, YELLOW, CYAN, RESET = (
     "\033[1m", "\033[2m", "\033[32m", "\033[33m", "\033[36m", "\033[0m",
