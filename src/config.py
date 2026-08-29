@@ -91,6 +91,9 @@ class Config:
     expand_turn: int = field(default_factory=lambda: _env_int("TECHJAM_EXPAND_TURN", 9))
     rerank_pool: int = field(default_factory=lambda: _env_int("TECHJAM_RERANK_POOL", 12))
     rerank_max_ambiguity: int = field(default_factory=lambda: _env_int("TECHJAM_RERANK_MAX_AMBIG", 60))
+    # How much the LLM reranker may move a candidate, as an RRF weight against
+    # the retrieval order. Below 1.0 the model advises rather than decides.
+    rerank_weight: float = field(default_factory=lambda: _env_float("TECHJAM_RERANK_WEIGHT", 0.5))
 
     @property
     def api_key(self) -> str | None:

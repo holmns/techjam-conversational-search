@@ -60,12 +60,19 @@ EXTRACT_SYSTEM = (
     "generalise. Return an empty list if the message states no requirement."
 )
 
+# Measured: a reranker told only to judge semantic fit moved the true target
+# *down* three times as often as up. The candidates in a tied tier already
+# satisfy every stated constraint, so semantic fit no longer discriminates --
+# what does is that real shoppers buy mainstream, heavily-reviewed products.
+# The prompt now says so explicitly, and the caller blends rather than replaces.
 RERANK_SYSTEM = (
-    "You rank candidate products against a shopper's stated requirements. "
-    "Every candidate already matches the hard constraints, so judge on how well "
-    "the title and attributes fit the full conversation, and prefer the product a "
-    "real shopper most likely meant. Return every candidate number exactly once, "
-    "best first."
+    "You rank candidate products for a shopper. Every candidate already matches "
+    "every stated requirement, so do not re-check the constraints. Discriminate "
+    "on which product a real shopper most plausibly bought: strongly prefer "
+    "mainstream, widely-reviewed items (the review count is in parentheses) and "
+    "well-known brands, and demote niche or oddly-specific listings. Only let a "
+    "clear mismatch with the conversation outweigh popularity. Return every "
+    "candidate number exactly once, best first."
 )
 
 MESSAGE_SYSTEM = (
@@ -138,17 +145,28 @@ class LLMStages:
             return None
 
         seen: set[int] = set()
-        reordered: list[int] = []
+        llm_order: list[int] = []
         for value in order:
             if not isinstance(value, int) or not 0 <= value < len(window) or value in seen:
                 continue
             seen.add(value)
-            reordered.append(window[value])
-        if not reordered:
+            llm_order.append(window[value])
+        if not llm_order:
             return None
-        # Anything the model dropped keeps its original relative position.
-        reordered.extend(doc for doc in window if doc not in set(reordered))
-        return reordered + docs[len(window) :]
+        llm_order.extend(doc for doc in window if doc not in set(llm_order))
+
+        # Reciprocal-rank fusion, weighted so the retrieval order dominates. The
+        # model is advisory: it can lift a candidate a few places when it sees
+        # something the priors missed, but it cannot overturn a ranking that the
+        # constraint and popularity evidence already agree on.
+        k = 10.0
+        blended: dict[int, float] = {}
+        for position, doc in enumerate(window):
+            blended[doc] = 1.0 / (k + position)
+        for position, doc in enumerate(llm_order):
+            blended[doc] = blended.get(doc, 0.0) + self.config.rerank_weight / (k + position)
+        fused = sorted(window, key=lambda doc: -blended[doc])
+        return fused + docs[len(window) :]
 
     # ---------------------------------------------------------------- message
     def message(self, attribute: str | None, state: SlotState, count: int) -> str | None:
