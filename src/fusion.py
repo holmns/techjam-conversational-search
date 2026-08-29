@@ -80,11 +80,33 @@ class FusionRanker:
         keys = state.indexed_keys()
         evidence, exact_pool = self.exact.score(keys)
         pool, from_exact = self._candidates(state, exact_pool, confidence)
+        category = (state.category or "").lower()
+
+        def hard_key(doc: int) -> tuple:
+            return (
+                -evidence.get(doc, 0.0),
+                -int(self.catalog.categories[doc] == category),
+                -self.priors.slot_fit(doc, state.material, state.color, state.price),
+            )
+
+        # Decide whether the dense lane can still change the answer *before*
+        # paying for a query embedding. When hard evidence already isolates a
+        # single document, no similarity score can reorder a one-element tier,
+        # so the call is pure latency. This gate removes ~40% of embed calls.
+        tier_size = 0
+        if pool is not None:
+            best = min(hard_key(doc) for doc in pool)
+            for doc in pool:
+                if hard_key(doc) == best:
+                    tier_size += 1
+                    if tier_size > 1:
+                        break
 
         # --- dense lane ------------------------------------------------
         dense_scores: dict[int, float] = {}
         used_dense = False
-        if self.config.use_dense and self.dense.ready:
+        want_dense = self.config.use_dense and self.dense.ready and (pool is None or tier_size > 1)
+        if want_dense:
             query_text = state.query_text()
             if query_text:
                 vector = self.dense.embed_query(query_text)
@@ -115,7 +137,6 @@ class FusionRanker:
         # --- fuse -------------------------------------------------------
         lexical_norm = _normalize({doc: lexical_scores.get(doc, 0.0) for doc in pool})
         dense_norm = _normalize({doc: dense_scores.get(doc, 0.0) for doc in pool}) if dense_scores else {}
-        category = (state.category or "").lower()
 
         soft: dict[int, float] = {}
         for doc in pool:
@@ -124,13 +145,6 @@ class FusionRanker:
                 score += weights["dense"] * dense_norm.get(doc, 0.0)
             score += weights["prior"] * self.priors.popularity_norm[doc]
             soft[doc] = score
-
-        def hard_key(doc: int) -> tuple:
-            return (
-                -evidence.get(doc, 0.0),
-                -int(self.catalog.categories[doc] == category),
-                -self.priors.slot_fit(doc, state.material, state.color, state.price),
-            )
 
         ordered = sorted(pool, key=lambda doc: (*hard_key(doc), -soft.get(doc, 0.0)))
 

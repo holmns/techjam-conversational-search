@@ -155,7 +155,9 @@ class LLMStages:
         """Write the customer-facing line. Never affects scoring."""
         if not self.enabled or not self.config.use_llm_message:
             return None
-        key = (attribute, state.category, state.evidence_strength() > 0, count > 0)
+        # Keyed on how much the agent knows, so the line advances with the
+        # conversation instead of repeating verbatim every turn.
+        key = (attribute, state.category, len(state.slots), count > 0)
         cached = self._message_cache.get(key)
         if cached is not None:
             return cached

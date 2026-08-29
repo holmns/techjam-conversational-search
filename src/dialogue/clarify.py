@@ -79,9 +79,10 @@ def choose_question(catalog: Catalog, state: SlotState, pool: list[int]) -> str 
     """Pick `ask_attribute` for this turn, or None when asking is pointless."""
     if state.exhausted:
         return None
-    if len(pool) <= 1:
-        # The pool is already resolved; spending a turn on a question is waste.
-        return None
+    # Note: we keep asking even when the pool looks resolved. Staying silent
+    # makes the simulator reply with a content-free nudge, so a confident but
+    # wrong guess would repeat unchallenged until the turn limit. Asking costs
+    # nothing we are not already spending and keeps evidence arriving.
 
     scored: list[tuple[float, str]] = []
     for attribute in ALLOWED_ATTRIBUTES:
