@@ -155,7 +155,24 @@ disclosure policy are untouched.
 - **Level 2** — constraints themselves reworded (`"100% Cotton"` → `"all
   Cotton"`, `"Machine Wash"` → `"safe to machine wash"`), so exact keys break.
 
-Results are in `docs/paraphrase_stress.json` and discussed in §7.
+Measured over 40 sessions:
+
+| Configuration | L0 verbatim | L1 template | L2 constraints |
+| --- | ---: | ---: | ---: |
+| deterministic only | 0.9752 | 0.6445 | 0.5884 |
+| dense + LLM recovery | 0.9748 | **0.8728** | **0.7484** |
+| *recovery* | *−0.0004* | ***+0.2283*** | ***+0.1600*** |
+
+**This is the answer to §3.** The deterministic core loses 40% of its score the
+moment the customer stops quoting the catalog. The dense and LLM lanes cost
+nothing in accuracy on the clean simulator and recover roughly a third of that
+loss when it degrades — the LLM extractor recovers constraints the template
+parser cannot see, and the dense lane keeps ranking usable when no exact key
+resolves at all.
+
+Neither lane is decoration, and neither is tuned for the leaderboard. They are
+the difference between a system that scores well on this simulator and one that
+still works on the next one.
 
 ---
 

@@ -1,0 +1,42 @@
+{
+  "core": {
+    "level_0": {
+      "hit_rate": 1.0,
+      "mrr": 0.9792,
+      "mttc": 1.925,
+      "score": 0.9752
+    },
+    "level_1": {
+      "hit_rate": 0.8,
+      "mrr": 0.5149,
+      "mttc": 6.5,
+      "score": 0.6445
+    },
+    "level_2": {
+      "hit_rate": 0.7,
+      "mrr": 0.5064,
+      "mttc": 6.675,
+      "score": 0.5884
+    }
+  },
+  "full": {
+    "level_0": {
+      "hit_rate": 1.0,
+      "mrr": 0.9792,
+      "mttc": 1.95,
+      "score": 0.9748
+    },
+    "level_1": {
+      "hit_rate": 0.9,
+      "mrr": 0.8875,
+      "mttc": 3.175,
+      "score": 0.8728
+    },
+    "level_2": {
+      "hit_rate": 0.775,
+      "mrr": 0.7562,
+      "mttc": 4.3,
+      "score": 0.7484
+    }
+  }
+}
