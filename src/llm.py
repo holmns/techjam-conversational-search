@@ -1,0 +1,180 @@
+"""LLM stages: constraint extraction, candidate reranking, and message writing.
+
+All three are *gated*. The deterministic core already resolves most turns, and a
+model call that cannot change the answer is pure cost and latency. So:
+
+- extraction runs only when the template parser recovered nothing from a turn
+  that plainly carried content (the paraphrase case);
+- reranking runs only when hard evidence leaves a genuine tie at the top, and it
+  is allowed to reorder that tier only -- never to promote a document the
+  constraint evidence ruled out;
+- message writing never touches ranking at all.
+
+Each returns None on any failure and the caller falls back to deterministic
+behaviour, so an API outage degrades quality rather than breaking a session.
+"""
+from __future__ import annotations
+
+from .catalog import Catalog
+from .config import Config
+from .dialogue.slots import SlotState
+from .openrouter import OpenRouterClient
+
+EXTRACT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "constraints": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Verbatim product requirements the customer stated.",
+        },
+        "category": {"type": "string", "description": "Product category, or empty string."},
+    },
+    "required": ["constraints", "category"],
+    "additionalProperties": False,
+}
+
+RERANK_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "order": {
+            "type": "array",
+            "items": {"type": "integer"},
+            "description": "Candidate numbers, best match first.",
+        }
+    },
+    "required": ["order"],
+    "additionalProperties": False,
+}
+
+MESSAGE_SCHEMA = {
+    "type": "object",
+    "properties": {"message": {"type": "string"}},
+    "required": ["message"],
+    "additionalProperties": False,
+}
+
+EXTRACT_SYSTEM = (
+    "You extract shopping requirements from a customer message. "
+    "Copy requirement phrases exactly as written; do not paraphrase, invent, or "
+    "generalise. Return an empty list if the message states no requirement."
+)
+
+RERANK_SYSTEM = (
+    "You rank candidate products against a shopper's stated requirements. "
+    "Every candidate already matches the hard constraints, so judge on how well "
+    "the title and attributes fit the full conversation, and prefer the product a "
+    "real shopper most likely meant. Return every candidate number exactly once, "
+    "best first."
+)
+
+MESSAGE_SYSTEM = (
+    "You are a concise, warm shopping assistant. Write ONE short sentence to the "
+    "customer: at most 18 words, no greeting, no lists, no emoji. If asked to "
+    "request an attribute, ask for exactly that attribute in natural language."
+)
+
+
+class LLMStages:
+    def __init__(self, catalog: Catalog, client: OpenRouterClient, config: Config) -> None:
+        self.catalog = catalog
+        self.client = client
+        self.config = config
+        self._message_cache: dict[tuple, str] = {}
+
+    @property
+    def enabled(self) -> bool:
+        return self.client.available
+
+    # ------------------------------------------------------------ extraction
+    def extract(self, message: str) -> tuple[list[str], str | None]:
+        """Recover constraints from a turn the template parser could not read."""
+        if not self.enabled or not self.config.use_llm_extract:
+            return [], None
+        result = self.client.chat_json(
+            EXTRACT_SYSTEM,
+            f"Customer message:\n{message[:1200]}",
+            EXTRACT_SCHEMA,
+            max_tokens=300,
+        )
+        if not result:
+            return [], None
+        constraints = [
+            str(value).strip()
+            for value in (result.get("constraints") or [])
+            if str(value).strip()
+        ][:6]
+        category = (result.get("category") or "").strip().lower() or None
+        return constraints, category
+
+    # -------------------------------------------------------------- reranking
+    def rerank(self, state: SlotState, docs: list[int], ambiguity: int) -> list[int] | None:
+        """Reorder a tied top tier. Returns None when the call is not worth making."""
+        if not self.enabled or not self.config.use_llm_rerank:
+            return None
+        # A resolved pool needs no help; a hopelessly wide one cannot be fixed by
+        # reading twelve titles, and the popularity prior already handles it.
+        if ambiguity < 2 or ambiguity > self.config.rerank_max_ambiguity:
+            return None
+        window = docs[: self.config.rerank_pool]
+        if len(window) < 2:
+            return None
+
+        lines = [f"{position}. {self.catalog.describe(doc)}" for position, doc in enumerate(window)]
+        requirements = state.constraint_text() or "(none stated yet)"
+        profile = ", ".join(state.profile_terms) or "(none)"
+        user = (
+            f"Shopper is looking for: {state.category or 'unspecified'}\n"
+            f"Stated requirements: {requirements}\n"
+            f"Prior preferences: {profile}\n\n"
+            f"Candidates:\n" + "\n".join(lines) + "\n\n"
+            f"Return all {len(window)} candidate numbers, best match first."
+        )
+        result = self.client.chat_json(RERANK_SYSTEM, user, RERANK_SCHEMA, max_tokens=200)
+        if not result:
+            return None
+        order = result.get("order")
+        if not isinstance(order, list):
+            return None
+
+        seen: set[int] = set()
+        reordered: list[int] = []
+        for value in order:
+            if not isinstance(value, int) or not 0 <= value < len(window) or value in seen:
+                continue
+            seen.add(value)
+            reordered.append(window[value])
+        if not reordered:
+            return None
+        # Anything the model dropped keeps its original relative position.
+        reordered.extend(doc for doc in window if doc not in set(reordered))
+        return reordered + docs[len(window) :]
+
+    # ---------------------------------------------------------------- message
+    def message(self, attribute: str | None, state: SlotState, count: int) -> str | None:
+        """Write the customer-facing line. Never affects scoring."""
+        if not self.enabled or not self.config.use_llm_message:
+            return None
+        key = (attribute, state.category, state.evidence_strength() > 0, count > 0)
+        cached = self._message_cache.get(key)
+        if cached is not None:
+            return cached
+        if attribute:
+            task = f"Ask the customer about their preferred {attribute.replace('_', ' ')}."
+            if attribute == "other":
+                task = "Ask the customer, openly, what matters most to them in this product."
+        else:
+            task = "Tell the customer these are your best matches, in one sentence."
+        user = (
+            f"Product area: {state.category or 'unspecified'}\n"
+            f"Known requirements: {state.constraint_text() or '(none yet)'}\n"
+            f"Task: {task}"
+        )
+        result = self.client.chat_json(MESSAGE_SYSTEM, user, MESSAGE_SCHEMA, max_tokens=80)
+        if not result:
+            return None
+        text = str(result.get("message") or "").strip()
+        if not text:
+            return None
+        self._message_cache[key] = text
+        return text
