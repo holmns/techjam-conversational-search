@@ -171,29 +171,45 @@ class OpenRouterClient:
             return None
         return results  # type: ignore[return-value]
 
-    def embed_many(self, texts: list[str], progress=None) -> list[list[float]] | None:
-        """Parallel embedding for bulk catalog builds."""
+    def embed_many(self, texts: list[str], progress=None, passes: int = 5) -> list[list[float]] | None:
+        """Parallel embedding for bulk catalog builds.
+
+        Sustained concurrency draws transient rate limiting, so failed chunks are
+        retried over several passes with the worker count halved each time. A
+        single flaky chunk must not discard an otherwise complete build.
+        """
         if not texts or not self.available:
             return None
         batch = self.config.embed_batch
         chunks = [texts[i : i + batch] for i in range(0, len(texts), batch)]
         out: list[list[list[float]] | None] = [None] * len(chunks)
+        outstanding = list(range(len(chunks)))
+        workers = max(1, self.config.embed_workers)
 
-        def run(job: tuple[int, list[str]]) -> None:
-            index, chunk = job
-            data = self._post("/embeddings", {"model": self.config.embed_model, "input": chunk})
-            if data is None:
-                return
-            rows = sorted(data.get("data", []), key=lambda row: row.get("index", 0))
-            if len(rows) == len(chunk):
+        for attempt in range(passes):
+            if not outstanding:
+                break
+            if attempt:
+                time.sleep(2.0 * attempt)
+                workers = max(1, workers // 2)
+
+            def run(index: int) -> None:
+                chunk = chunks[index]
+                data = self._post("/embeddings", {"model": self.config.embed_model, "input": chunk})
+                if data is None:
+                    return
+                rows = sorted(data.get("data", []), key=lambda row: row.get("index", 0))
+                if len(rows) != len(chunk):
+                    return
                 out[index] = [row["embedding"] for row in rows]
-            if progress is not None:
-                progress(len(chunk))
+                if progress is not None:
+                    progress(len(chunk))
 
-        with ThreadPoolExecutor(max_workers=self.config.embed_workers) as pool:
-            list(pool.map(run, list(enumerate(chunks))))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                list(pool.map(run, outstanding))
+            outstanding = [index for index in outstanding if out[index] is None]
 
-        if any(chunk is None for chunk in out):
+        if outstanding:
             return None
         return [vector for chunk in out for vector in chunk]  # type: ignore[union-attr]
 
