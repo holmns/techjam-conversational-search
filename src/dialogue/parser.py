@@ -1,0 +1,134 @@
+"""Turn parsing: recover structured slots from the customer's utterance.
+
+The simulator speaks from a small set of templates, so a deterministic parser
+handles the overwhelming majority of turns at zero cost and zero latency. The
+subtlety is segmentation: disclosed constraints are joined with "; " but may
+contain that same sequence internally, so a single naive split silently corrupts
+a constraint. `segment` instead enumerates every contiguous span and keeps the
+ones the catalog actually recognises, longest first.
+
+When the deterministic path recovers nothing -- a reworded or paraphrased turn --
+the caller escalates to the LLM extractor in `extract.py`.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+OPENER_RE = re.compile(r"i'm looking for (.+?)(?:,\s*but i'm still exploring|\.|$)", re.I)
+PAYLOAD_PREFIXES = (
+    "A key requirement is:",
+    "For that, what matters is:",
+    "What I need is:",
+)
+NO_PREF_RE = re.compile(r"i don't have an additional preference for ([a-z_]+)", re.I)
+DEFLECT_RE = re.compile(r"i don't have a preference for ([a-z_]+)", re.I)
+OVERRIDE_RE = re.compile(r"ignore my earlier preference", re.I)
+NUDGE_RE = re.compile(r"not quite right yet", re.I)
+
+KIND_OPENER = "opener"
+KIND_DISCLOSURE = "disclosure"
+KIND_NO_PREFERENCE = "no_preference"
+KIND_DEFLECT = "deflect"
+KIND_OVERRIDE = "override"
+KIND_NUDGE = "nudge"
+KIND_UNKNOWN = "unknown"
+
+
+@dataclass
+class ParsedTurn:
+    kind: str = KIND_UNKNOWN
+    category: str | None = None
+    phrases: list[str] = field(default_factory=list)
+    attribute: str | None = None
+    is_override: bool = False
+    raw: str = ""
+
+
+def segment(payload: str, resolve) -> list[str]:
+    """Split a constraint payload into the pieces the catalog recognises.
+
+    `resolve` maps a phrase to an indexed key (or None). Spans are tried longest
+    first so a constraint containing an internal "; " is preferred over the two
+    fragments it would otherwise be cut into.
+    """
+    payload = payload.strip().rstrip(".")
+    if not payload:
+        return []
+    parts = payload.split("; ")
+    count = len(parts)
+    if count == 1:
+        key = resolve(payload)
+        return [key] if key else []
+
+    spans = [
+        (start, end)
+        for end in range(count, 0, -1)
+        for start in range(0, end)
+    ]
+    spans.sort(key=lambda span: (-(span[1] - span[0]), span[0]))
+
+    consumed = [False] * count
+    found: list[str] = []
+    for start, end in spans:
+        if any(consumed[start:end]):
+            continue
+        key = resolve("; ".join(parts[start:end]))
+        if key:
+            found.append(key)
+            for position in range(start, end):
+                consumed[position] = True
+    # Anything still unconsumed is a phrase the catalog does not know; hand the
+    # raw text back so the lexical and dense lanes can still use it.
+    for position, part in enumerate(parts):
+        if not consumed[position] and len(part.strip()) > 2:
+            found.append(part.strip())
+    return found
+
+
+def parse(message: str, turn: int, resolve) -> ParsedTurn:
+    """Parse one customer utterance into a structured turn."""
+    result = ParsedTurn(raw=message)
+    if not message or not message.strip():
+        return result
+    lowered = message.lower()
+
+    if turn == 1:
+        match = OPENER_RE.search(message)
+        if match:
+            result.kind = KIND_OPENER
+            result.category = match.group(1).strip().rstrip(".").lower()
+
+    if OVERRIDE_RE.search(message):
+        result.kind = KIND_OVERRIDE
+        result.is_override = True
+    elif NUDGE_RE.search(message):
+        result.kind = KIND_NUDGE
+        return result
+    elif (match := NO_PREF_RE.search(message)) is not None:
+        result.kind = KIND_NO_PREFERENCE
+        result.attribute = match.group(1).lower()
+        return result
+    elif (match := DEFLECT_RE.search(message)) is not None:
+        result.kind = KIND_DEFLECT
+        result.attribute = match.group(1).lower()
+        return result
+
+    payload = None
+    for prefix in PAYLOAD_PREFIXES:
+        position = message.find(prefix)
+        if position >= 0:
+            payload = message[position + len(prefix) :].strip()
+            break
+    if payload is None and result.kind == KIND_OPENER:
+        # Override openers read "I'm looking for {cat}. {old_value}" with no
+        # marker prefix; everything after the first sentence is the preference.
+        tail = message.split(". ", 1)
+        if len(tail) == 2 and tail[1].strip():
+            payload = tail[1].strip()
+
+    if payload:
+        result.phrases = segment(payload, resolve)
+        if result.kind not in (KIND_OPENER, KIND_OVERRIDE):
+            result.kind = KIND_DISCLOSURE
+    return result
