@@ -33,14 +33,22 @@ class BM25Index:
         }
 
     def score(self, terms: list[str], subset: set[int] | None = None,
-              max_df_ratio: float = 0.25) -> dict[int, float]:
+              max_df_ratio: float = 0.25, max_terms: int = 0) -> dict[int, float]:
         """BM25 over the query terms, optionally restricted to a candidate subset.
 
         Terms appearing in more than `max_df_ratio` of the catalog are dropped:
         they cost a full posting-list scan and carry almost no signal.
+
+        `max_terms` bounds the work when there is no candidate subset to scan
+        within. An unfiltered query walks a full posting list per term, so a long
+        conversation would grow the cost of every later turn without improving
+        the ranking; keeping the most selective terms preserves the signal.
         """
         scores: dict[int, float] = defaultdict(float)
-        for term in set(terms):
+        candidates = set(terms)
+        if max_terms and len(candidates) > max_terms:
+            candidates = set(sorted(candidates, key=lambda t: -self.idf.get(t, 0.0))[:max_terms])
+        for term in candidates:
             posting = self.postings.get(term)
             if not posting or len(posting) > self.size * max_df_ratio:
                 continue

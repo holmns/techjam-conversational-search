@@ -156,7 +156,7 @@ class FusionRanker:
 
         if pool is None:
             terms = tokenize(state.all_text())
-            lexical_all = self.lexical.score(terms)
+            lexical_all = self.lexical.score(terms, max_terms=12)
             pool = sorted(lexical_all, key=lexical_all.get, reverse=True)[:400] or list(
                 range(min(self.catalog.size, 400))
             )
@@ -164,7 +164,9 @@ class FusionRanker:
         # --- lexical lane ----------------------------------------------
         subset = set(pool) if len(pool) <= WIDE_POOL else None
         terms = tokenize(state.all_text())
-        lexical_scores = self.lexical.score(terms, subset) if terms else {}
+        lexical_scores = (
+            self.lexical.score(terms, subset, max_terms=0 if subset else 12) if terms else {}
+        )
 
         # --- fuse -------------------------------------------------------
         lexical_norm = _normalize({doc: lexical_scores.get(doc, 0.0) for doc in pool})
