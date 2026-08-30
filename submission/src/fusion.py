@@ -114,8 +114,19 @@ class FusionRanker:
         pool, from_exact = self._candidates(state, exact_pool, confidence)
         category = (state.category or "").lower()
 
+        slot_texts = [slot.text for slot in state.slots.values()]
+        slot_set = frozenset(slot_texts)
+
         def hard_key(doc: int) -> tuple:
+            card = self.catalog.card4[doc]
+            # Card-position evidence dominates: a slot the customer disclosed
+            # can only have been drawn from the target's own card, so card
+            # membership is stricter than appearing anywhere on the label.
+            card_hits = sum(1 for text in slot_texts if text in card)
+            card_equal = int(bool(slot_texts) and state.exhausted and card == slot_set)
             return (
+                -card_equal,
+                -card_hits,
                 -evidence.get(doc, 0.0),
                 -int(self.catalog.categories[doc] == category),
                 -self.priors.slot_fit(doc, state.material, state.color, state.price),

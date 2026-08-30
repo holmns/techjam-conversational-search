@@ -47,8 +47,8 @@ python3 -m evaluator.local_evaluator             # official harness
 python3 -m submission.scripts.demo               # narrated multi-turn session
 ```
 
-Public set: `TechnicalScore 0.9718` (Hit Rate@10 `1.0000`, MRR `0.9746`,
-MTTC `2.03`) against the `0.1067` starter baseline.
+Public set: `TechnicalScore 0.9755` (Hit Rate@10 `1.0000`, MRR `0.9833`,
+MTTC `1.98`) against the `0.1067` starter baseline.
 
 ## Run the Starter
 

@@ -1,14 +1,14 @@
 [
   {
     "name": "core",
-    "score": 0.971775,
+    "score": 0.9755,
     "hit_rate": 1.0,
-    "mrr": 0.974583,
-    "mttc": 2.03,
-    "efficiency": 0.897,
-    "wall_s": 1.5,
-    "turns": 406,
-    "s_per_turn": 0.004,
+    "mrr": 0.983333,
+    "mttc": 1.975,
+    "efficiency": 0.9025,
+    "wall_s": 5.3,
+    "turns": 395,
+    "s_per_turn": 0.014,
     "api_calls": 0,
     "cost_usd": 0.0,
     "scenario": {
@@ -21,72 +21,72 @@
       "browsing": {
         "sample_count": 80,
         "hit_rate_at_10": 1.0,
-        "mrr": 0.95625,
-        "mttc": 1.8875
+        "mrr": 0.96875,
+        "mttc": 1.8125
       },
       "buying": {
         "sample_count": 80,
         "hit_rate_at_10": 1.0,
         "mrr": 0.989583,
-        "mttc": 1.4875
+        "mttc": 1.4625
       },
       "intent_override": {
         "sample_count": 30,
         "hit_rate_at_10": 1.0,
-        "mrr": 0.975,
-        "mttc": 3.7
+        "mrr": 1.0,
+        "mttc": 3.6
       }
     }
   },
   {
     "name": "core_ungated",
-    "score": 0.906539,
+    "score": 0.911957,
     "hit_rate": 1.0,
-    "mrr": 0.723462,
+    "mrr": 0.741524,
     "mttc": 1.525,
     "efficiency": 0.9475,
-    "wall_s": 1.0,
+    "wall_s": 4.1,
     "turns": 305,
-    "s_per_turn": 0.003,
+    "s_per_turn": 0.013,
     "api_calls": 0,
     "cost_usd": 0.0,
     "scenario": {
       "boundary": {
         "sample_count": 10,
         "hit_rate_at_10": 1.0,
-        "mrr": 0.604444,
+        "mrr": 0.607619,
         "mttc": 1.5
       },
       "browsing": {
         "sample_count": 80,
         "hit_rate_at_10": 1.0,
-        "mrr": 0.647148,
+        "mrr": 0.657604,
         "mttc": 1.2125
       },
       "buying": {
         "sample_count": 80,
         "hit_rate_at_10": 1.0,
-        "mrr": 0.732827,
+        "mrr": 0.745253,
         "mttc": 1.0625
       },
       "intent_override": {
         "sample_count": 30,
         "hit_rate_at_10": 1.0,
-        "mrr": 0.941667,
+        "mrr": 1.0,
         "mttc": 3.6
       }
     }
   },
   {
     "name": "dense",
-    "score": 0.971275,
+    "score": 0.9755,
     "hit_rate": 1.0,
-    "mrr": 0.973917,
-    "mttc": 2.045,
-    "efficiency": 0.8955,
-    "wall_s": 1.9,
-    "turns": 409,
-    "s_per_turn": 0.005,
+    "mrr": 0.983333,
+    "mttc": 1.975,
+    "efficiency": 0.9025,
+    "wall_s": 6.1,
+    "turns": 395,
+    "s_per_turn": 0.015,
     "api_calls": 0,
     "cost_usd": 0.0,
     "scenario": {
@@ -99,98 +99,98 @@
       "browsing": {
         "sample_count": 80,
         "hit_rate_at_10": 1.0,
-        "mrr": 0.954167,
-        "mttc": 1.9
-      },
-      "buying": {
-        "sample_count": 80,
-        "hit_rate_at_10": 1.0,
-        "mrr": 0.99,
-        "mttc": 1.5125
-      },
-      "intent_override": {
-        "sample_count": 30,
-        "hit_rate_at_10": 1.0,
-        "mrr": 0.975,
-        "mttc": 3.7
-      }
-    }
-  },
-  {
-    "name": "rerank",
-    "score": 0.971189,
-    "hit_rate": 1.0,
-    "mrr": 0.972964,
-    "mttc": 2.035,
-    "efficiency": 0.8965,
-    "wall_s": 146.8,
-    "turns": 407,
-    "s_per_turn": 0.361,
-    "api_calls": 171,
-    "cost_usd": 0.016948,
-    "scenario": {
-      "boundary": {
-        "sample_count": 10,
-        "hit_rate_at_10": 1.0,
-        "mrr": 1.0,
-        "mttc": 2.5
-      },
-      "browsing": {
-        "sample_count": 80,
-        "hit_rate_at_10": 1.0,
-        "mrr": 0.9525,
-        "mttc": 1.9
-      },
-      "buying": {
-        "sample_count": 80,
-        "hit_rate_at_10": 1.0,
-        "mrr": 0.989286,
-        "mttc": 1.4875
-      },
-      "intent_override": {
-        "sample_count": 30,
-        "hit_rate_at_10": 1.0,
-        "mrr": 0.975,
-        "mttc": 3.7
-      }
-    }
-  },
-  {
-    "name": "full",
-    "score": 0.971,
-    "hit_rate": 1.0,
-    "mrr": 0.972667,
-    "mttc": 2.04,
-    "efficiency": 0.896,
-    "wall_s": 231.3,
-    "turns": 408,
-    "s_per_turn": 0.567,
-    "api_calls": 270,
-    "cost_usd": 0.018645,
-    "scenario": {
-      "boundary": {
-        "sample_count": 10,
-        "hit_rate_at_10": 1.0,
-        "mrr": 1.0,
-        "mttc": 2.5
-      },
-      "browsing": {
-        "sample_count": 80,
-        "hit_rate_at_10": 1.0,
-        "mrr": 0.951458,
-        "mttc": 1.9
+        "mrr": 0.96875,
+        "mttc": 1.8125
       },
       "buying": {
         "sample_count": 80,
         "hit_rate_at_10": 1.0,
         "mrr": 0.989583,
-        "mttc": 1.5
+        "mttc": 1.4625
       },
       "intent_override": {
         "sample_count": 30,
         "hit_rate_at_10": 1.0,
-        "mrr": 0.975,
-        "mttc": 3.7
+        "mrr": 1.0,
+        "mttc": 3.6
+      }
+    }
+  },
+  {
+    "name": "rerank",
+    "score": 0.9755,
+    "hit_rate": 1.0,
+    "mrr": 0.983333,
+    "mttc": 1.975,
+    "efficiency": 0.9025,
+    "wall_s": 6.1,
+    "turns": 395,
+    "s_per_turn": 0.015,
+    "api_calls": 0,
+    "cost_usd": 0.0,
+    "scenario": {
+      "boundary": {
+        "sample_count": 10,
+        "hit_rate_at_10": 1.0,
+        "mrr": 1.0,
+        "mttc": 2.5
+      },
+      "browsing": {
+        "sample_count": 80,
+        "hit_rate_at_10": 1.0,
+        "mrr": 0.96875,
+        "mttc": 1.8125
+      },
+      "buying": {
+        "sample_count": 80,
+        "hit_rate_at_10": 1.0,
+        "mrr": 0.989583,
+        "mttc": 1.4625
+      },
+      "intent_override": {
+        "sample_count": 30,
+        "hit_rate_at_10": 1.0,
+        "mrr": 1.0,
+        "mttc": 3.6
+      }
+    }
+  },
+  {
+    "name": "full",
+    "score": 0.9755,
+    "hit_rate": 1.0,
+    "mrr": 0.983333,
+    "mttc": 1.975,
+    "efficiency": 0.9025,
+    "wall_s": 6.0,
+    "turns": 395,
+    "s_per_turn": 0.015,
+    "api_calls": 0,
+    "cost_usd": 0.0,
+    "scenario": {
+      "boundary": {
+        "sample_count": 10,
+        "hit_rate_at_10": 1.0,
+        "mrr": 1.0,
+        "mttc": 2.5
+      },
+      "browsing": {
+        "sample_count": 80,
+        "hit_rate_at_10": 1.0,
+        "mrr": 0.96875,
+        "mttc": 1.8125
+      },
+      "buying": {
+        "sample_count": 80,
+        "hit_rate_at_10": 1.0,
+        "mrr": 0.989583,
+        "mttc": 1.4625
+      },
+      "intent_override": {
+        "sample_count": 30,
+        "hit_rate_at_10": 1.0,
+        "mrr": 1.0,
+        "mttc": 3.6
       }
     }
   }

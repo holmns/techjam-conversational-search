@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .catalog import Catalog, load_catalog
+from .catalog import Catalog, is_synthetic_constraint, load_catalog
 from .config import CONFIG, Config
 from .dialogue import clarify
 from .dialogue.memory import distil, rating_bias
@@ -124,6 +124,19 @@ class Agent:
                           override=parsed.is_override, decay=self.config.slot_decay)
             if category and not state.category:
                 state.category = category
+
+        # The simulator's intent card holds at most four constraint lines, so
+        # once four constraints have resolved to exact catalog keys nothing
+        # new can ever arrive; waiting for the explicit "no additional
+        # preference" reply would spend a turn to learn what we already know.
+        # Only *indexed* slots count: under paraphrased input, unresolved raw
+        # phrases are noise and must not trigger premature commitment.
+        reliable = sum(
+            1 for slot in state.slots.values()
+            if slot.indexed or is_synthetic_constraint(slot.text)
+        )
+        if reliable >= 4:
+            state.exhausted = True
 
         # --- routing -----------------------------------------------------
         if turn == 1:

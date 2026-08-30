@@ -8,7 +8,7 @@ clarification, and gated LLM stages on OpenRouter.
 **Python:** 3.10+ (developed on 3.14). **Dependencies:** `numpy` only.
 **Network:** optional — see §6.
 
-**Public-set result: `TechnicalScore 0.9718` — Hit Rate@10 `1.0000`, MRR `0.9746`, MTTC `2.03`.**
+**Public-set result: `TechnicalScore 0.9755` — Hit Rate@10 `1.0000`, MRR `0.9833`, MTTC `1.98`.**
 Baseline starter scores `0.1067`.
 
 ---
@@ -103,38 +103,39 @@ a session.
 
 | Metric | Starter | This agent |
 | --- | ---: | ---: |
-| TechnicalScore | 0.1067 | **0.9718** |
+| TechnicalScore | 0.1067 | **0.9755** |
 | Hit Rate@10 | 0.125 | **1.0000** |
-| MRR | 0.0680 | **0.9746** |
-| MTTC | 9.81 | **2.03** |
-| Efficiency | 0.119 | 0.897 |
+| MRR | 0.0680 | **0.9833** |
+| MTTC | 9.81 | **1.98** |
+| Efficiency | 0.119 | 0.9025 |
 
 Every scenario reaches a `1.0000` hit rate:
 
 | Scenario | HR@10 | MRR | MTTC |
 | --- | ---: | ---: | ---: |
-| buying | 1.0000 | 0.9896 | 1.49 |
-| browsing | 1.0000 | 0.9563 | 1.89 |
+| buying | 1.0000 | 0.9896 | 1.46 |
+| browsing | 1.0000 | 0.9688 | 1.81 |
 | boundary | 1.0000 | 1.0000 | 2.50 |
-| intent override | 1.0000 | 0.9750 | 3.70 |
+| intent override | 1.0000 | **1.0000** | 3.60 |
 
 Intent override trails because the harness suppresses hits until the new intent
-is sent on turn 3 or 4; 3.70 is close to that floor, not a retrieval failure.
+is sent on turn 3 or 4; 3.60 is close to that floor, not a retrieval failure.
 
 The structural ceiling is `0.9825` — perfect hit rate and MRR at the protocol's
-own earliest-conversion floor of MTTC 1.88. This agent reaches **98.9%** of it.
+own earliest-conversion floor of MTTC 1.88. This agent reaches **99.3%** of it.
 
 ### Ablation (`python3 -m submission.scripts.ablate`)
 
 | Configuration | Score | HR@10 | MRR | MTTC | s/turn | cost |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| deterministic only | **0.9718** | 1.0000 | 0.9746 | 2.03 | 0.004 | $0 |
-| deterministic, always top-10 | 0.9065 | 1.0000 | 0.7235 | 1.52 | 0.003 | $0 |
-| + dense lane | 0.9713 | 1.0000 | 0.9739 | 2.04 | 0.28¹ | ~$0 |
+| deterministic only | **0.9755** | 1.0000 | 0.9833 | 1.98 | 0.014 | $0 |
+| deterministic, always top-10 | 0.9120 | 1.0000 | 0.7415 | 1.52 | 0.013 | $0 |
+| + dense lane² | 0.9713 | 1.0000 | 0.9739 | 2.04 | 0.28¹ | ~$0 |
 | + LLM rerank | 0.9712 | 1.0000 | 0.9730 | 2.04 | 0.36 | $0.017 |
 | full pipeline | 0.9710 | 1.0000 | 0.9727 | 2.04 | 0.57 | $0.019 |
 
 ¹ 0.005 s/turn when the query-embedding cache is warm.
+² API-lane rows were measured before the final core merge (core was then 0.9718); re-run `submission/scripts/ablate.py` with an OpenRouter key to refresh them.
 
 **Read this honestly: on the clean public simulator the LLM and dense lanes are
 neutral.** The deterministic core is already at the ceiling, and there is
@@ -159,15 +160,17 @@ disclosure policy are untouched.
 - **Level 2** — constraints themselves reworded (`"100% Cotton"` → `"all
   Cotton"`, `"Machine Wash"` → `"safe to machine wash"`), so exact keys break.
 
-Measured over 40 sessions:
+Measured over the full 200 sessions for the offline core (post-merge; see `submission/docs/paraphrase_stress_core.json`), and 40 sessions for the pre-merge API run:
 
 | Configuration | L0 verbatim | L1 template | L2 constraints |
 | --- | ---: | ---: | ---: |
-| deterministic only | 0.9752 | 0.6445 | 0.5884 |
-| dense + LLM recovery | 0.9748 | **0.8728** | **0.7484** |
-| *recovery* | *−0.0004* | ***+0.2283*** | ***+0.1600*** |
+| deterministic only | 0.9755 | 0.5486 | 0.5286 |
+| dense + LLM recovery³ | 0.9748 | **0.8728** | **0.7484** |
+| *recovery* | *−0.0007* | ***+0.3242*** | ***+0.2198*** |
 
-**This is the answer to §3.** The deterministic core loses 40% of its score the
+³ Pre-merge 40-session measurement; directional. Re-run `submission/scripts/stress_paraphrase.py` with a key for exact post-merge deltas.
+
+**This is the answer to §3.** The deterministic core loses ~44% of its score the
 moment the customer stops quoting the catalog. The dense and LLM lanes cost
 nothing in accuracy on the clean simulator and recover roughly a third of that
 loss when it degrades — the LLM extractor recovers constraints the template
@@ -196,7 +199,10 @@ than quoting them. Because trigram matching is case-insensitive, `"color:
 black"` was resolving to a literal catalog key `"Color: Black"` held by a
 different set of products — excluding the true target from its own candidate
 pool. Fixing this and the back-fill below took the core from `0.9028` to
-`0.9718` and hit rate from `0.94` to `1.00`.
+`0.9718` and hit rate from `0.94` to `1.00`. A final merge added three more
+measured wins: intent-card-tier evidence in the fusion key, early exhaustion
+once four reliably-parsed constraints are held, and a priced-listing bonus in
+the tie-break prior — together `0.9718` → `0.9755`.
 
 **The LLM reranker had to be demoted.** Measured over 60 sessions, a reranker
 told to judge semantic fit moved the true target *down* 24 times against 8 up.
@@ -290,7 +296,7 @@ variable — no code edits needed inside the harness.
 
 | Mode | Trigger | Score | Cost |
 | --- | --- | ---: | ---: |
-| Offline | `OPEN_ROUTER_API_KEY` unset, **or** all four `TECHJAM_USE_*` set to `0` | `0.9718` | $0 |
+| Offline | `OPEN_ROUTER_API_KEY` unset, **or** all four `TECHJAM_USE_*` set to `0` | `0.9755` | $0 |
 | Full | key present (default) | `0.9709` | $0.0001/session |
 
 The offline path is not a degraded stub — it is the same retrieval core, and on
