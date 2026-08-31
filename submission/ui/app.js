@@ -390,7 +390,7 @@ function renderLanes(trace) {
     ["lexical", `w ${trace.weights?.lexical ?? 0}`],
     ["dense", `w ${trace.weights?.dense ?? 0}`],
     ["prior", `w ${trace.weights?.prior ?? 0}`],
-    ["llm_extract", "gated"],
+    ["llm_interpret", "gated"],
     ["llm_rerank", "gated"],
   ];
   const maxWeight = Math.max(...Object.values(trace.weights || {}).map(Number), 1);

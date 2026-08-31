@@ -45,6 +45,11 @@ class ParsedTurn:
     attribute: str | None = None
     is_override: bool = False
     raw: str = ""
+    # True only when the turn matched one of the simulator's literal templates
+    # (or its payload resolved to real catalog keys). Anything else is a human
+    # speaking freely and must go through the NLU path instead of being force-
+    # read as evidence.
+    confident: bool = False
 
 
 def segment(payload: str, resolve) -> list[str]:
@@ -107,20 +112,29 @@ def parse(message: str, turn: int, resolve) -> ParsedTurn:
         if match:
             result.kind = KIND_OPENER
             result.category = match.group(1).strip().rstrip(".").lower()
+            # The browsing template ends "...but I'm still exploring"; a bare
+            # "I'm looking for X" from a human is handled but not template-
+            # confident, so the NLU pass can still enrich it.
+            if "still exploring" in lowered:
+                result.confident = True
 
     if OVERRIDE_RE.search(message):
         result.kind = KIND_OVERRIDE
         result.is_override = True
+        result.confident = True
     elif NUDGE_RE.search(message):
         result.kind = KIND_NUDGE
+        result.confident = True
         return result
     elif (match := NO_PREF_RE.search(message)) is not None:
         result.kind = KIND_NO_PREFERENCE
         result.attribute = match.group(1).lower()
+        result.confident = True
         return result
     elif (match := DEFLECT_RE.search(message)) is not None:
         result.kind = KIND_DEFLECT
         result.attribute = match.group(1).lower()
+        result.confident = True
         return result
 
     payload = None
@@ -128,6 +142,9 @@ def parse(message: str, turn: int, resolve) -> ParsedTurn:
         position = message.find(prefix)
         if position >= 0:
             payload = message[position + len(prefix) :].strip()
+            # No human writes "For that, what matters is:"; a payload prefix is
+            # itself a template signature.
+            result.confident = True
             break
     if payload is None and result.kind == KIND_OPENER:
         # Override openers read "I'm looking for {cat}. {old_value}" with no
@@ -140,4 +157,14 @@ def parse(message: str, turn: int, resolve) -> ParsedTurn:
         result.phrases = segment(payload, resolve)
         if result.kind not in (KIND_OPENER, KIND_OVERRIDE):
             result.kind = KIND_DISCLOSURE
+        if not result.confident:
+            # An opener tail with no template marker is trusted only when it
+            # resolves to genuine catalog evidence: an exact constraint key or
+            # a simulator-derived synthetic filter. Free-form human phrasing
+            # resolves to neither and falls through to the NLU path.
+            result.confident = any(
+                is_synthetic_constraint(phrase)
+                or resolve(phrase, allow_fuzzy=False) is not None
+                for phrase in result.phrases
+            )
     return result

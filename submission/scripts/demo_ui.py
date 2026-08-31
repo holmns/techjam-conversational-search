@@ -70,6 +70,7 @@ class DemoApplication:
         if offline:
             config.use_dense = False
             config.use_llm_extract = False
+            config.use_llm_interpret = False
             config.use_llm_rerank = False
             config.use_llm_message = False
         self.agent = Agent(self.catalog_path, config=config)

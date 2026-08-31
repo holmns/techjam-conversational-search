@@ -15,14 +15,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .catalog import Catalog, load_catalog
+from .catalog import Catalog, is_synthetic_constraint, load_catalog
 from .config import CONFIG, Config
-from .dialogue import clarify
+from .dialogue import clarify, nlu
 from .dialogue.memory import distil, rating_bias
 from .dialogue.parser import (
     KIND_DEFLECT,
     KIND_NO_PREFERENCE,
-    KIND_NUDGE,
     parse,
 )
 from .dialogue.slots import SlotState
@@ -96,36 +95,43 @@ class Agent:
     def _respond(self, state: SlotState, user_message: str, turn: int, top_k: int) -> dict:
         state.turns.append(user_message or "")
         parsed = parse(user_message or "", turn, self.exact.resolve)
-        extraction_attempted = False
+        interpretation_attempted = False
 
-        # --- state update ------------------------------------------------
-        if parsed.category and not state.category:
-            state.category = parsed.category
-        if parsed.kind == KIND_NO_PREFERENCE:
-            # The customer has nothing left to give on an open question; that is
-            # the signal to stop probing and commit to a full ranked list.
-            if parsed.attribute == "other":
-                state.exhausted = True
-            elif parsed.attribute:
-                state.asked.append(parsed.attribute)
-        elif parsed.kind == KIND_DEFLECT:
-            state.deflected = True
+        if parsed.confident:
+            # --- deterministic path: the turn matched a simulator template --
+            state.content_turns.append(user_message or "")
+            if parsed.category and not state.category:
+                state.category = parsed.category
+            if parsed.kind == KIND_NO_PREFERENCE:
+                # The customer has nothing left to give on an open question;
+                # that is the signal to stop probing and commit to a full list.
+                if parsed.attribute == "other":
+                    state.exhausted = True
+                elif parsed.attribute:
+                    state.asked.append(parsed.attribute)
+            elif parsed.kind == KIND_DEFLECT:
+                state.deflected = True
 
-        if parsed.phrases:
             for phrase in parsed.phrases:
                 state.add(phrase, turn, indexed=phrase in self.exact,
                           override=parsed.is_override, decay=self.config.slot_decay)
-        elif parsed.kind not in (KIND_NO_PREFERENCE, KIND_DEFLECT, KIND_NUDGE) and user_message:
-            # Deterministic parsing found nothing in a turn that carried content:
-            # the paraphrase case. This is the only place the extractor runs.
-            extraction_attempted = True
-            phrases, category = self.llm.extract(user_message)
-            for phrase in phrases:
-                key = self.exact.resolve(phrase)
-                state.add(key or phrase, turn, indexed=key is not None,
-                          override=parsed.is_override, decay=self.config.slot_decay)
-            if category and not state.category:
-                state.category = category
+        elif user_message and user_message.strip():
+            # --- NLU path: a human speaking freely --------------------------
+            interpretation_attempted = True
+            self._interpret_turn(state, parsed, user_message, turn)
+
+        # The simulator's intent card holds at most four constraint lines, so
+        # once four constraints have resolved to exact catalog keys nothing
+        # new can ever arrive; waiting for the explicit "no additional
+        # preference" reply would spend a turn to learn what we already know.
+        # Only *indexed* slots count: under paraphrased input, unresolved raw
+        # phrases are noise and must not trigger premature commitment.
+        reliable = sum(
+            1 for slot in state.slots.values()
+            if slot.indexed or is_synthetic_constraint(slot.text)
+        )
+        if reliable >= 4:
+            state.exhausted = True
 
         # --- routing -----------------------------------------------------
         if turn == 1:
@@ -146,6 +152,7 @@ class Agent:
         attribute = clarify.choose_question(self.catalog, state, docs)
         if attribute and attribute != "other" and attribute not in state.asked:
             state.asked.append(attribute)
+        state.last_asked = attribute
 
         # --- emission gate -------------------------------------------------
         expand = state.exhausted or turn >= self.config.expand_turn
@@ -184,8 +191,10 @@ class Agent:
                 "lexical": True,
                 "dense": ranked.used_dense,
                 "prior": True,
-                "llm_extract": (
-                    extraction_attempted and self.llm.enabled and self.config.use_llm_extract
+                "llm_interpret": (
+                    interpretation_attempted
+                    and self.llm.enabled
+                    and self.config.use_llm_interpret
                 ),
                 "llm_rerank": bool(reordered),
             },
@@ -206,6 +215,70 @@ class Agent:
             "recommendations": [{"parent_asin": self.catalog.ids[doc]} for doc in emit],
             "usage": self._turn_usage(),
         }
+
+    # ------------------------------------------------------------------ nlu
+    def _interpret_turn(self, state: SlotState, parsed, user_message: str,
+                        turn: int) -> None:
+        """Absorb a free-form (non-template) turn into the session state.
+
+        LLM interpretation first when a key is configured; the deterministic
+        rule interpreter is both the offline mode and the mid-session fallback
+        when a call fails. Crucially, a turn interpreted as meta-conversation
+        or chitchat adds *nothing* to the evidence ledger or the retrieval
+        query -- "ask me but be specific" is an instruction, not a preference.
+        """
+        interp = self.llm.interpret(user_message, state, state.last_asked)
+        if interp is None:
+            interp = nlu.interpret_rules(user_message, state.last_asked)
+
+        if interp.category and not state.category:
+            state.category = interp.category
+        elif parsed.category and not state.category:
+            # The template opener regex matched even though the turn as a whole
+            # was not template-shaped; its category capture is still useful.
+            state.category = parsed.category
+        if interp.wants_specific:
+            state.prefer_specific = True
+
+        if interp.done:
+            # "That's all" ends evidence gathering wherever it lands, even as
+            # the answer to a specific question.
+            state.exhausted = True
+        elif interp.intent == nlu.INTENT_NO_PREFERENCE:
+            # Attribute the "don't care" to whatever we asked last turn. On an
+            # open question it means the customer is out of constraints.
+            if state.last_asked in (None, "other"):
+                state.exhausted = True
+            elif state.last_asked not in state.asked:
+                state.asked.append(state.last_asked)
+
+        is_revision = interp.intent == nlu.INTENT_REVISION
+        added_evidence = False
+        for item in interp.constraints:
+            if item.avoid:
+                state.add_avoid(item.text)
+                continue
+            key = self.exact.resolve(item.text)
+            state.add(key or item.text, turn, indexed=key is not None,
+                      override=item.replace or is_revision,
+                      decay=self.config.slot_decay,
+                      attribute=item.attribute)
+            added_evidence = True
+
+        # Only evidence-bearing turns feed the lexical and dense lanes; meta
+        # and chitchat text would otherwise become query terms.
+        if added_evidence or (interp.category and interp.intent not in (
+                nlu.INTENT_META, nlu.INTENT_CHITCHAT)):
+            state.content_turns.append(user_message)
+
+        self.trace.append({
+            "turn": turn, "nlu": interp.intent, "source": interp.source,
+            "constraints": [
+                (item.text, item.attribute, "avoid" if item.avoid else
+                 ("replace" if item.replace else "want"))
+                for item in interp.constraints
+            ],
+        })
 
     # --------------------------------------------------------------- helpers
     def _fallback(self, state: SlotState, top_k: int) -> list[int]:

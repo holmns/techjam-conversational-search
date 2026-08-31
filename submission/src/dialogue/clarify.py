@@ -94,6 +94,14 @@ def choose_question(catalog: Catalog, state: SlotState, pool: list[int]) -> str 
     scored.sort(reverse=True)
     best_specific = scored[0] if scored else (0.0, None)
 
+    # A customer who asked to be asked something specific gets exactly that:
+    # the best-splitting concrete attribute, never the open-ended question they
+    # just pushed back on. Only when no attribute can split the pool does the
+    # open question return.
+    if getattr(state, "prefer_specific", False) and best_specific[1] is not None \
+            and best_specific[0] > 0.0:
+        return best_specific[1]
+
     # An open question is not restricted to one attribute and can return more
     # than one constraint per turn, so its expected yield is the best specific
     # split scaled by the number of constraint types still undisclosed.

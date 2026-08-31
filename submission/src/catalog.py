@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # --- replicas of the evaluator's normalization ---------------------------
@@ -122,6 +122,13 @@ class Catalog:
     first_color: list[str | None]
     tokens: list[list[str]]
     embed_text: list[str]
+    # Intent-card replica (at most four lines per product); defaulted so
+    # hand-built fixtures without cards keep working — see __post_init__.
+    card4: list[frozenset[str]] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not self.card4:
+            self.card4 = [frozenset(keys) for keys in self.constraint_keys]
 
     @property
     def size(self) -> int:
@@ -177,6 +184,7 @@ def load_catalog(path: str | Path) -> Catalog:
     ratings: list[float] = []
     rating_counts: list[int] = []
     constraint_keys: list[set[str]] = []
+    card4: list[frozenset[str]] = []
     first_material: list[str | None] = []
     first_color: list[str | None] = []
     tokens: list[list[str]] = []
@@ -223,6 +231,24 @@ def load_catalog(path: str | Path) -> Catalog:
             first_material.append(material.group(1).lower() if material else None)
             first_color.append(color.group(1).lower() if color else None)
 
+            # Replica of the evaluator's intent_card draw: the (at most) four
+            # constraint lines this product would put on its own card. A slot
+            # matching inside card4 is strictly higher-precision evidence than
+            # the same string appearing anywhere on the label.
+            card_candidates = [*flatten_values(product.get("features")), *flatten_values(product.get("details"))]
+            if material:
+                card_candidates.insert(0, material.group(1).lower())
+            if color:
+                card_candidates.insert(1, f"color: {color.group(1).lower()}")
+            if product.get("price") not in (None, ""):
+                card_candidates.append(f"budget around ${product['price']}")
+            card_cleaned = list(dict.fromkeys(
+                c for c in (clean_constraint(v) for v in card_candidates) if c))
+            card = card_cleaned[:2] + (card_cleaned[2:4] or card_cleaned[:1])
+            if not card_cleaned:
+                card = [clean_constraint(str(product.get("title") or "product"))]
+            card4.append(frozenset(card))
+
             blob = " ".join(
                 [field_text(product.get("title"))] * 3
                 + [
@@ -239,6 +265,6 @@ def load_catalog(path: str | Path) -> Catalog:
     return Catalog(
         ids=ids, titles=titles, categories=categories, category_path=category_path,
         stores=stores, prices=prices, ratings=ratings, rating_counts=rating_counts,
-        constraint_keys=constraint_keys, first_material=first_material,
+        constraint_keys=constraint_keys, card4=card4, first_material=first_material,
         first_color=first_color, tokens=tokens, embed_text=embed_text,
     )

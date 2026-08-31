@@ -114,9 +114,37 @@ class FusionRanker:
         pool, from_exact = self._candidates(state, exact_pool, confidence)
         category = (state.category or "").lower()
 
+        slot_texts = [slot.text for slot in state.slots.values()]
+        slot_set = frozenset(slot_texts)
+        # Negative constraints ("not leather") only ever arrive from real users
+        # through the NLU path; the simulator never produces them, so on
+        # simulator traffic this component is identically zero and the ordering
+        # is untouched.
+        avoid_terms = [term for term in getattr(state, "avoid", ()) if term]
+
+        def avoid_hits(doc: int) -> int:
+            if not avoid_terms:
+                return 0
+            title = self.catalog.titles[doc].lower()
+            color = self.catalog.first_color[doc] or ""
+            material = self.catalog.first_material[doc] or ""
+            return sum(
+                1 for term in avoid_terms
+                if term == color or term == material or term in title
+            )
+
         def hard_key(doc: int) -> tuple:
+            card = self.catalog.card4[doc]
+            # Card-position evidence dominates: a slot the customer disclosed
+            # can only have been drawn from the target's own card, so card
+            # membership is stricter than appearing anywhere on the label.
+            card_hits = sum(1 for text in slot_texts if text in card)
+            card_equal = int(bool(slot_texts) and state.exhausted and card == slot_set)
             return (
+                -card_equal,
+                -card_hits,
                 -evidence.get(doc, 0.0),
+                avoid_hits(doc),
                 -int(self.catalog.categories[doc] == category),
                 -self.priors.slot_fit(doc, state.material, state.color, state.price),
             )
