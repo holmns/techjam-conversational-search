@@ -96,6 +96,7 @@ class Agent:
     def _respond(self, state: SlotState, user_message: str, turn: int, top_k: int) -> dict:
         state.turns.append(user_message or "")
         parsed = parse(user_message or "", turn, self.exact.resolve)
+        extraction_attempted = False
 
         # --- state update ------------------------------------------------
         if parsed.category and not state.category:
@@ -117,6 +118,7 @@ class Agent:
         elif parsed.kind not in (KIND_NO_PREFERENCE, KIND_DEFLECT, KIND_NUDGE) and user_message:
             # Deterministic parsing found nothing in a turn that carried content:
             # the paraphrase case. This is the only place the extractor runs.
+            extraction_attempted = True
             phrases, category = self.llm.extract(user_message)
             for phrase in phrases:
                 key = self.exact.resolve(phrase)
@@ -153,11 +155,50 @@ class Agent:
         if not message:
             message = clarify.fallback_message(attribute, state, len(emit))
 
+        weights = self.config.route_weights(state.route)
         self.trace.append({
             "turn": turn, "route": state.route, "ask": attribute,
             "pool": ranked.pool_size, "ambiguity": ranked.ambiguity,
             "evidence": state.evidence_strength(), "emitted": len(emit),
             "dense": ranked.used_dense, "reranked": bool(reordered),
+            "route_confidence": round(confidence, 3),
+            "query": state.query_text(),
+            "parsed": {
+                "kind": parsed.kind,
+                "category": parsed.category,
+                "phrases": list(parsed.phrases),
+                "override": parsed.is_override,
+            },
+            "slots": [
+                {
+                    "text": slot.text,
+                    "attribute": slot.attribute,
+                    "indexed": slot.indexed,
+                    "turn": slot.turn,
+                    "weight": round(slot.weight, 3),
+                }
+                for slot in sorted(state.slots.values(), key=lambda item: item.turn)
+            ],
+            "lanes": {
+                "exact": bool(state.indexed_keys()),
+                "lexical": True,
+                "dense": ranked.used_dense,
+                "prior": True,
+                "llm_extract": (
+                    extraction_attempted and self.llm.enabled and self.config.use_llm_extract
+                ),
+                "llm_rerank": bool(reordered),
+            },
+            "weights": {name: round(value, 3) for name, value in weights.items()},
+            "ranking": [
+                {
+                    "parent_asin": self.catalog.ids[doc],
+                    "soft_score": round(ranked.scores.get(doc, 0.0), 4),
+                }
+                for doc in docs[:top_k]
+            ],
+            "expanded": expand,
+            "exhausted": state.exhausted,
         })
         return {
             "message": message,

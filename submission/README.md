@@ -227,8 +227,9 @@ submission/
     openrouter.py       stdlib HTTP client, retries, usage metering, embed cache
     indexes/            exact.py  lexical.py  priors.py  dense.py
     dialogue/           parser.py  slots.py  router.py  clarify.py  memory.py
-  scripts/            build_embeddings · evaluate · ablate · demo · stress_paraphrase
-  tests/              26 unit tests
+  scripts/            build_embeddings · evaluate · ablate · demo · demo_ui · stress_paraphrase
+  ui/                 dependency-free browser demo assets
+  tests/              unit and demo-adapter tests
   docs/               ablation + paraphrase-stress result files
 ```
 
@@ -265,10 +266,24 @@ python3 -m submission.scripts.evaluate            # scored run + cost/latency pr
 python3 -m submission.scripts.ablate              # per-lane contribution
 python3 -m submission.scripts.stress_paraphrase   # robustness under rewording
 python3 -m submission.scripts.demo --scenario intent_override
+python3 -m submission.scripts.demo_ui              # browser conversation + live trace
 python3 -m unittest discover -s submission/tests -t .
 ```
 
 All commands run from the repository root.
+
+### Browser demo
+
+```bash
+python3 -m submission.scripts.demo_ui
+```
+
+The page opens at `http://127.0.0.1:8765`. Evaluator mode runs the official
+customer simulator against `Agent`; shopper mode sends typed messages to the
+same instance. The right panel reads the agent's turn trace and shows parsing,
+slots, route confidence, candidate-pool narrowing, lane gates, emission policy,
+latency, and the evaluator's hidden target. Use `--offline` to force the fully
+deterministic path, or `--no-browser` when running on a remote machine.
 
 ### Configuration
 

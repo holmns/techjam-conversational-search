@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A live, inspectable demo of the TechJam conversational search agent.">
+  <title>Agent trace room</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="page-grain" aria-hidden="true"></div>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Agent trace room home">
+      <svg class="brand-mark" viewBox="0 0 36 36" aria-hidden="true">
+        <path d="M4 5h12v12H4zM20 5h12v12H20zM4 21h12v10H4z"></path>
+        <path class="brand-mark-accent" d="M20 21h12v10H20z"></path>
+      </svg>
+      <span>
+        <span class="eyebrow">TechJam search</span>
+        <span class="brand-name">Agent trace room</span>
+      </span>
+    </a>
+    <div class="runtime-strip" id="runtime-strip" aria-live="polite">
+      <span class="runtime-item"><i class="status-dot"></i>Starting server</span>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <section class="intro-row">
+      <div>
+        <p class="kicker">A working session, opened up</p>
+        <h1>Watch the search agent think.</h1>
+        <p class="intro-copy">Run the official customer simulator turn by turn, or take its seat and talk to the same agent yourself.</p>
+      </div>
+      <div class="headline-metrics" aria-label="Current session metrics">
+        <div class="metric-block">
+          <span class="metric-label">Turn</span>
+          <strong id="metric-turn">0 / 10</strong>
+        </div>
+        <div class="metric-block">
+          <span class="metric-label">Candidate pool</span>
+          <strong id="metric-pool">...</strong>
+        </div>
+        <div class="metric-block metric-outcome">
+          <span class="metric-label">Outcome</span>
+          <strong id="metric-outcome">Waiting</strong>
+        </div>
+      </div>
+    </section>
+
+    <section class="control-bar" aria-label="Demo controls">
+      <div class="mode-switch" role="tablist" aria-label="Conversation source">
+        <button class="mode-button is-active" id="mode-evaluator" data-mode="evaluator" role="tab" aria-selected="true">
+          <span class="mode-index">01</span>
+          Local evaluator
+        </button>
+        <button class="mode-button" id="mode-human" data-mode="human" role="tab" aria-selected="false">
+          <span class="mode-index">02</span>
+          Real shopper
+        </button>
+      </div>
+      <label class="scenario-control" id="scenario-control">
+        <span>Scenario</span>
+        <select id="scenario-select" aria-label="Evaluator scenario"></select>
+      </label>
+      <button class="outline-button" id="new-session" type="button">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16.2 7A6.7 6.7 0 1 0 16 13.4M16.2 3.6V7h-3.5"></path></svg>
+        New session
+      </button>
+    </section>
+
+    <section class="workspace">
+      <article class="conversation-panel panel">
+        <header class="panel-header conversation-header">
+          <div>
+            <span class="panel-number">01</span>
+            <div>
+              <p class="panel-kicker">Live protocol</p>
+              <h2>Conversation</h2>
+            </div>
+          </div>
+          <div class="session-identity">
+            <span id="session-kind">Evaluator</span>
+            <code id="session-id">starting</code>
+          </div>
+        </header>
+
+        <div class="conversation-feed" id="conversation-feed" aria-live="polite">
+          <div class="loading-state">
+            <span class="loader"></span>
+            <p>Loading the first trace...</p>
+          </div>
+        </div>
+
+        <footer class="conversation-controls">
+          <div class="simulator-composer" id="simulator-composer">
+            <div class="queued-turn">
+              <span class="queued-label">Next evaluator reply</span>
+              <p id="queued-message">Preparing the next turn...</p>
+            </div>
+            <div class="run-actions">
+              <label class="auto-control">
+                <input type="checkbox" id="auto-play">
+                <span class="switch-track"><i></i></span>
+                Auto
+              </label>
+              <button class="primary-button" id="run-turn" type="button">
+                Run next turn
+                <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m7 4 6 6-6 6"></path></svg>
+              </button>
+            </div>
+          </div>
+          <form class="human-composer" id="human-composer" hidden>
+            <label for="human-message">Message the agent</label>
+            <div class="composer-row">
+              <textarea id="human-message" rows="2" maxlength="1200" placeholder="I'm looking for hiking shoes. Black, under $120."></textarea>
+              <button class="send-button" type="submit" aria-label="Send message">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 14-7-4 14-3-5-7-2Z"></path><path d="m12 14 7-9"></path></svg>
+              </button>
+            </div>
+            <p>Use plain shopping language. The same retrieval pipeline handles both modes.</p>
+          </form>
+        </footer>
+      </article>
+
+      <aside class="trace-panel panel">
+        <header class="panel-header trace-header">
+          <div>
+            <span class="panel-number">02</span>
+            <div>
+              <p class="panel-kicker">Last completed turn</p>
+              <h2>Inside the agent</h2>
+            </div>
+          </div>
+          <span class="latency-badge" id="latency-badge">0 ms</span>
+        </header>
+
+        <div class="trace-scroll" id="trace-content">
+          <div class="loading-state compact">
+            <span class="loader"></span>
+            <p>Waiting for trace data...</p>
+          </div>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js" defer></script>
+</body>
+</html>
