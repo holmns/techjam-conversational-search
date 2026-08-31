@@ -17,8 +17,72 @@ from __future__ import annotations
 
 from .catalog import Catalog
 from .config import Config
+from .dialogue import nlu
 from .dialogue.slots import SlotState
 from .openrouter import OpenRouterClient
+
+INTERPRET_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "intent": {
+            "type": "string",
+            "enum": list(nlu.INTENTS),
+            "description": "The single speech act this turn performs.",
+        },
+        "category": {
+            "type": "string",
+            "description": "Short product-category noun phrase (e.g. 'running shoes'), or empty string if none is stated.",
+        },
+        "constraints": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "The requirement, close to the customer's own words."},
+                    "attribute": {
+                        "type": "string",
+                        "enum": ["category", "material", "color", "size", "style",
+                                 "brand", "budget", "feature", "use_case"],
+                    },
+                    "avoid": {"type": "boolean", "description": "True when the customer is ruling this OUT."},
+                    "replace": {"type": "boolean", "description": "True when this supersedes an earlier statement about the same attribute."},
+                },
+                "required": ["text", "attribute", "avoid", "replace"],
+                "additionalProperties": False,
+            },
+        },
+        "wants_specific_question": {
+            "type": "boolean",
+            "description": "True when the customer asks to be asked pointed/specific questions.",
+        },
+        "customer_is_done": {
+            "type": "boolean",
+            "description": "True when the customer signals the conversation has everything it will get ('that's all', 'nothing else', 'just show me the results').",
+        },
+    },
+    "required": ["intent", "category", "constraints", "wants_specific_question",
+                 "customer_is_done"],
+    "additionalProperties": False,
+}
+
+INTERPRET_SYSTEM = (
+    "You interpret one customer turn in a product-search conversation. Classify the "
+    "speech act and extract product requirements.\n"
+    "Intents:\n"
+    "- constraint: states one or more new product requirements.\n"
+    "- revision: replaces something said earlier (cues: 'instead', 'actually', "
+    "'make it', 'go for', 'switch to'). Mark the superseding items replace=true.\n"
+    "- negation: only rules things out ('not leather', 'no logos'). Mark those avoid=true.\n"
+    "- no_preference: the customer has nothing to add or defers to the assistant.\n"
+    "- meta: talks about the conversation itself ('ask me but be specific', "
+    "'what do you need to know'), stating no product requirement.\n"
+    "- chitchat: greeting, thanks, filler.\n"
+    "Rules: never invent requirements; instructions about how to run the conversation "
+    "are NOT product requirements; a turn may mix acts (extract constraints even from "
+    "a meta or negation turn and pick the dominant intent); keep constraint text short "
+    "and concrete; set customer_is_done only when the customer clearly wants no more "
+    "questions ('that's all', 'just show me what you have')."
+)
 
 EXTRACT_SCHEMA = {
     "type": "object",
@@ -92,6 +156,32 @@ class LLMStages:
     @property
     def enabled(self) -> bool:
         return self.client.available
+
+    # -------------------------------------------------------- interpretation
+    def interpret(self, message: str, state: SlotState,
+                  last_asked: str | None = None) -> nlu.Interpretation | None:
+        """Classify a free-form turn and extract typed constraints.
+
+        Runs only for turns the template parser could not read, so on simulator
+        traffic it never fires. Returns None on any failure; the caller then
+        falls back to `nlu.interpret_rules`, so a dead API key degrades the
+        agent to deterministic natural-language handling rather than breaking.
+        """
+        if not self.enabled or not self.config.use_llm_interpret:
+            return None
+        known = state.constraint_text() or "(none yet)"
+        context = (
+            f"Product area so far: {state.category or 'unknown'}\n"
+            f"Requirements gathered so far: {known}\n"
+            f"Assistant's previous question was about: {last_asked or '(none)'}\n\n"
+            f"Customer turn:\n{(message or '')[:1200]}"
+        )
+        result = self.client.chat_json(
+            INTERPRET_SYSTEM, context, INTERPRET_SCHEMA, max_tokens=400,
+        )
+        if not result:
+            return None
+        return nlu.from_llm_payload(result)
 
     # ------------------------------------------------------------ extraction
     def extract(self, message: str) -> tuple[list[str], str | None]:

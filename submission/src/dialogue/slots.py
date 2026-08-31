@@ -73,16 +73,33 @@ class SlotState:
     override_seen: bool = False
     route: str = "buying"
     turns: list[str] = field(default_factory=list)
+    # Only turns that carried product evidence feed the lexical / dense query.
+    # Meta-requests and chitchat stay in `turns` for the record but out of
+    # here, so "ask me but be specific" never becomes BM25 terms.
+    content_turns: list[str] = field(default_factory=list)
+    # Negative constraints from real users ("not leather"): terms a matching
+    # product is demoted for. The simulator never produces these.
+    avoid: list[str] = field(default_factory=list)
+    # The customer asked for pointed questions; clarify honours it.
+    prefer_specific: bool = False
+    # Attribute asked on the previous turn, so a bare "don't care" answer can
+    # be attributed to it.
+    last_asked: str | None = None
     profile_terms: list[str] = field(default_factory=list)
 
     # ------------------------------------------------------------------ add
     def add(self, text: str, turn: int, indexed: bool, override: bool = False,
-            decay: float = 0.55) -> None:
-        """Record a constraint, decaying only slots that compete with it."""
+            decay: float = 0.55, attribute: str | None = None) -> None:
+        """Record a constraint, decaying only slots that compete with it.
+
+        `attribute` overrides the lexical guess when the caller (the NLU path)
+        already knows what the constraint is about -- "go for blue instead"
+        must decay the earlier *color*, whatever classify() thinks of "blue".
+        """
         text = text.strip()
         if not text:
             return
-        attribute = classify(text)
+        attribute = attribute or classify(text)
         self._absorb_synthetic(text, attribute)
         # Belt and braces: a simulator-derived phrase is a filter, never a key.
         if is_synthetic_constraint(text):
@@ -126,8 +143,16 @@ class SlotState:
     def indexed_keys(self) -> dict[str, float]:
         return {slot.text: slot.weight for slot in self.slots.values() if slot.indexed}
 
+    def add_avoid(self, term: str) -> None:
+        """Record a negative constraint as a lowered match term."""
+        term = term.lower().strip().rstrip(".")
+        if term.startswith("color:"):
+            term = term.split(":", 1)[1].strip()
+        if term and term not in self.avoid:
+            self.avoid.append(term)
+
     def all_text(self) -> str:
-        return " ".join(self.turns)
+        return " ".join(self.content_turns)
 
     def constraint_text(self) -> str:
         ordered = sorted(self.slots.values(), key=lambda slot: slot.turn)

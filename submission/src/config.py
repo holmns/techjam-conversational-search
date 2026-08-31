@@ -80,6 +80,7 @@ class Config:
     use_dense: bool = field(default_factory=lambda: _env_flag("TECHJAM_USE_DENSE", True))
     use_llm_rerank: bool = field(default_factory=lambda: _env_flag("TECHJAM_USE_LLM_RERANK", True))
     use_llm_extract: bool = field(default_factory=lambda: _env_flag("TECHJAM_USE_LLM_EXTRACT", True))
+    use_llm_interpret: bool = field(default_factory=lambda: _env_flag("TECHJAM_USE_LLM_INTERPRET", True))
     use_llm_message: bool = field(default_factory=lambda: _env_flag("TECHJAM_USE_LLM_MESSAGE", True))
 
     # --- retrieval fusion ---------------------------------------------

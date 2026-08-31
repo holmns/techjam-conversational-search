@@ -81,13 +81,37 @@ lets a high cosine score outvote a literal match, which is never correct. So
 hard evidence forms a lexicographic key and the soft lanes only order documents
 *within* a tier.
 
+### Real users: the hybrid NLU path
+
+The template parser only trusts turns that carry a simulator signature (a
+payload prefix, the exact override/no-preference phrasing, or spans that
+resolve to real catalog keys). Anything else is a human speaking freely and
+goes through `dialogue/nlu.py` instead of being force-read as evidence:
+
+- one gated LLM call (`interpret`) classifies the speech act — constraint,
+  revision, negation, no-preference, meta, chitchat — and extracts typed
+  constraints (`{text, attribute, avoid, replace}`);
+- a deterministic rule interpreter handles the same moves offline and is the
+  fallback whenever the call fails mid-session.
+
+So "ask me but be specific" is understood as an instruction (clarify then asks
+a concrete attribute, and the text never reaches the ledger or the BM25/dense
+query), "go for blue instead" decays the earlier colour through the existing
+attribute-scoped override machinery, "no leather" becomes a negative constraint
+that demotes matching candidates inside their evidence tier, and "that's all"
+ends probing with a full ranked list. Simulator traffic never enters this path,
+so the public-set score is untouched (re-measured: `0.9755` exactly).
+Try it: `python3 -m submission.scripts.natural_demo` (add `--chat` to type to
+it yourself).
+
 ### Everything expensive is gated
 
 Each remote stage runs only when it can change the outcome:
 
 - **dense** — skipped when hard evidence already isolates one document, since no
   similarity score can reorder a one-element tier (removes ~40% of embed calls);
-- **LLM extraction** — only when template parsing recovered nothing;
+- **LLM interpretation** — only for turns the template parser cannot read
+  (real humans; the simulator never triggers it);
 - **LLM rerank** — only on a genuine tie at the top, and advisory (see §5);
 - **LLM message** — never touches ranking at all.
 

@@ -116,6 +116,22 @@ class FusionRanker:
 
         slot_texts = [slot.text for slot in state.slots.values()]
         slot_set = frozenset(slot_texts)
+        # Negative constraints ("not leather") only ever arrive from real users
+        # through the NLU path; the simulator never produces them, so on
+        # simulator traffic this component is identically zero and the ordering
+        # is untouched.
+        avoid_terms = [term for term in getattr(state, "avoid", ()) if term]
+
+        def avoid_hits(doc: int) -> int:
+            if not avoid_terms:
+                return 0
+            title = self.catalog.titles[doc].lower()
+            color = self.catalog.first_color[doc] or ""
+            material = self.catalog.first_material[doc] or ""
+            return sum(
+                1 for term in avoid_terms
+                if term == color or term == material or term in title
+            )
 
         def hard_key(doc: int) -> tuple:
             card = self.catalog.card4[doc]
@@ -128,6 +144,7 @@ class FusionRanker:
                 -card_equal,
                 -card_hits,
                 -evidence.get(doc, 0.0),
+                avoid_hits(doc),
                 -int(self.catalog.categories[doc] == category),
                 -self.priors.slot_fit(doc, state.material, state.color, state.price),
             )
