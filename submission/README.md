@@ -1,115 +1,111 @@
-# Conversational Search Agent — Submission
+# Conversational search agent
 
-A multi-turn shopping agent that finds a hidden target product in a 50,000-item
-Amazon catalog. Hybrid retrieval over four lanes, expected-information-gain
-clarification, and gated LLM stages on OpenRouter.
+This agent searches a 50,000-item Amazon catalog through a multi-turn shopping
+conversation. It combines exact constraint lookup, BM25, dense retrieval, and
+catalog priors. It asks questions by expected information gain and calls remote
+models only when they can affect the result.
 
-**Entry point:** `submission/agent.py` exports `Agent`.
-**Python:** 3.10+ (developed on 3.14). **Dependencies:** `numpy` only.
-**Network:** optional — see §6.
+`submission/agent.py` exports the required `Agent` class. The code requires
+Python 3.10 or later and has one package dependency, `numpy`. Network access is
+optional.
 
-**Public-set result: `TechnicalScore 0.9718` — Hit Rate@10 `1.0000`, MRR `0.9746`, MTTC `2.03`.**
-Baseline starter scores `0.1067`.
+On the 200 public sessions, the agent scores `0.9718` with a `1.0000` hit rate
+at 10, `0.9746` MRR, and `2.03` mean turns to conversion. The starter baseline
+scores `0.1067`.
 
----
+## What the evaluator rewards
 
-## 1. The problem, as it actually is
+The task looks like general semantic search, but the public evaluator is much
+more structured. In `evaluator/local_evaluator.py`, each customer utterance
+comes from an `intent_card` built with the target product's `features` and
+`details`. Each field is cleaned and truncated to 180 characters. The simulator
+then returns those strings verbatim.
 
-The brief reads like a semantic search task. It is not, and recognising that is
-most of the solution.
-
-Every customer utterance in `evaluator/local_evaluator.py` is generated from an
-`intent_card` built out of the target product's own `features` and `details`,
-cleaned to 180 characters. The simulator does not paraphrase — it emits those
-strings **verbatim**. A reply like
+For example, this reply contains a literal catalog key:
 
 > "For that, what matters is: Triple Moon Pentagram Symbol"
 
-is not a fuzzy hint. It is a literal key into the catalog. Indexing exactly
-those cleaned strings gives **225,670 keys, 89.9% of which identify a single
-product**; intersecting the constraints a session discloses isolates a unique
-product in 66.5% of public sessions before any ranking runs at all.
+Indexing the cleaned strings produces 225,670 keys. Of those keys, 89.9% point
+to one product. Intersecting the constraints disclosed during a session finds a
+single product in 66.5% of public sessions before soft ranking is needed.
 
-Three further properties shape the design:
+Three evaluator details determine the rest of the design.
 
-| Observation | Consequence |
+| Evaluator behavior | Design consequence |
 | --- | --- |
-| `customer_reply` unlocks a constraint when `attribute == "other"` **or** the attribute matches | An open question is the highest-information question available |
-| Targets sit at the **99.5th percentile** of `rating_number` (5-core review sampling); 86.5% are in the catalog's top decile | Popularity is the strongest tiebreaker once constraints tie |
-| The harness ends a session at the **first** hit anywhere in the top 10, and MRR (0.30) outweighs efficiency (0.20) | Emitting a long list early converts a future rank-1 hit into a permanent low-rank one |
+| `customer_reply` reveals a constraint when `attribute == "other"` or the requested attribute matches | An open question usually reveals the most information |
+| Targets are at the 99.5th percentile of `rating_number`, and 86.5% fall in the catalog's top decile | Popularity is a useful tiebreaker after constraint matching |
+| The first top-10 hit ends the session, and MRR has more weight than efficiency | The agent returns one item while gathering evidence, then expands to ten when questioning is exhausted |
 
-That last point is worth a number: moving one session from rank 8 to rank 1 is
-worth **13× more** than the entire cost of delaying that session by one turn.
+The last detail matters more than it may seem. Moving one session from rank 8
+to rank 1 is worth 13 times the full penalty for taking one more turn.
 
----
+## How the agent works
 
-## 2. Architecture
-
-```
-                    ┌───────────────────────── offline, once at __init__ ──┐
-  catalog.jsonl ───▶│ A exact-constraint index   226k keys, 89.9% unique   │
-   50,000 items     │ B category index           coarse_category replica   │
-                    │ C BM25 postings            title×3 + 5 fields        │
-                    │ D priors                   popularity, material,     │
-                    │                            colour, price             │
-                    │ E dense vectors            50k × 1024, 205 MB        │
+```text
+                    ┌──────────────────────── built once in __init__ ─────┐
+  catalog.jsonl ───▶│ exact index        226k keys, 89.9% unique          │
+   50,000 items     │ category index     coarse_category replica          │
+                    │ BM25 postings      title x3 plus five fields        │
+                    │ priors             popularity, material, color,     │
+                    │                    and price                         │
+                    │ dense vectors      50k x 1024, 205 MB               │
                     └──────────────────────────────────────────────────────┘
-                                          │ (feeds)
-  ┌──────────────────── per turn, at most 10 ─────────────────────────────┐
-  │ 1 parse          templates → spans; exact-first, fuzzy only on        │
-  │                  leftovers.  LLM extractor only if this recovers      │
-  │                  nothing (the paraphrase case)                        │
-  │ 2 state          slot ledger · category · material/colour/price ·     │
-  │                  attribute-scoped decay · exhausted flag              │
-  │ 3 route          buying vs browsing → lane weights + truncation       │
-  │ 4 candidates     intersect exact postings → max-overlap → category    │
-  │                  → dense top-400.  Back-fill if below emit depth      │
-  │ 5 rank           TIER: overlap ▸ category ▸ slot fit                  │
-  │                  WITHIN TIER: w·BM25 + w·cosine + w·popularity        │
-  │ 6 rerank         LLM, advisory via RRF, only on a genuine top tie     │
-  │ 7 clarify        argmax expected information gain over the pool       │
-  │ 8 emit           top-1 while probing; top-10 once exhausted or t ≥ 9  │
+                                          │
+  ┌──────────────────────── each turn, up to 10 ──────────────────────────┐
+  │ 1 parse       match templates and exact spans, then fuzzy leftovers   │
+  │               call the LLM extractor only if parsing finds nothing   │
+  │ 2 update      store slots, category, price, decay, and exhaustion     │
+  │ 3 route       classify buying or browsing and set lane weights        │
+  │ 4 retrieve    intersect exact postings, then category and dense top   │
+  │               results; backfill if the pool is too small              │
+  │ 5 rank        order tiers by overlap, category, and slot fit          │
+  │               order within a tier by BM25, cosine, and popularity     │
+  │ 6 rerank      fuse LLM advice with retrieval on a real top tie        │
+  │ 7 clarify     choose the question with highest information gain       │
+  │ 8 return      emit top 1 while probing, then top 10 when exhausted    │
   └───────────────────────────────────────────────────────────────────────┘
 ```
 
-### Why ranking is tiered, not a weighted sum
+### Tiered ranking
 
-The four lanes are not commensurable. A verbatim constraint match is
-*categorical* evidence — the customer quoted a string that exists on exactly one
-product — while BM25 and cosine are graded similarities. A flat weighted sum
-lets a high cosine score outvote a literal match, which is never correct. So
-hard evidence forms a lexicographic key and the soft lanes only order documents
-*within* a tier.
+The retrieval signals do not belong on one flat scale. A verbatim constraint
+that occurs on one product is stronger evidence than a high cosine score. If
+all signals are combined in one weighted sum, semantic similarity can outrank
+an exact match.
 
-### Everything expensive is gated
+The agent therefore uses a lexicographic tier key for constraint overlap,
+category agreement, and slot fit. BM25, cosine similarity, and popularity only
+order products within the same tier.
 
-Each remote stage runs only when it can change the outcome:
+### Remote-call gates
 
-- **dense** — skipped when hard evidence already isolates one document, since no
-  similarity score can reorder a one-element tier (removes ~40% of embed calls);
-- **LLM extraction** — only when template parsing recovered nothing;
-- **LLM rerank** — only on a genuine tie at the top, and advisory (see §5);
-- **LLM message** — never touches ranking at all.
+The agent skips a remote stage when its output cannot change the result.
 
-Every remote call returns `None` on failure and the caller falls back to
-deterministic behaviour, so an API outage degrades quality rather than breaking
-a session.
+- Dense retrieval is skipped when exact evidence has already isolated one
+  product. This removes about 40% of query embedding calls.
+- LLM extraction runs only when deterministic parsing finds no constraints.
+- LLM reranking runs only when the top candidates are tied. Its result is fused
+  with the retrieval order rather than replacing it.
+- LLM message generation changes wording only. It never changes ranking.
 
----
+Every remote client returns `None` on failure. The caller then continues with
+the deterministic path, so a missing key, timeout, or API outage does not end
+the session.
 
-## 3. Results
+## Results
 
-### Headline (200 public sessions)
+### Public set
 
 | Metric | Starter | This agent |
 | --- | ---: | ---: |
 | TechnicalScore | 0.1067 | **0.9718** |
-| Hit Rate@10 | 0.125 | **1.0000** |
+| Hit Rate@10 | 0.1250 | **1.0000** |
 | MRR | 0.0680 | **0.9746** |
 | MTTC | 9.81 | **2.03** |
 | Efficiency | 0.119 | 0.897 |
 
-Every scenario reaches a `1.0000` hit rate:
+All four scenario groups reach a `1.0000` hit rate.
 
 | Scenario | HR@10 | MRR | MTTC |
 | --- | ---: | ---: | ---: |
@@ -118,249 +114,250 @@ Every scenario reaches a `1.0000` hit rate:
 | boundary | 1.0000 | 1.0000 | 2.50 |
 | intent override | 1.0000 | 0.9750 | 3.70 |
 
-Intent override trails because the harness suppresses hits until the new intent
-is sent on turn 3 or 4; 3.70 is close to that floor, not a retrieval failure.
+Intent override cannot convert until the evaluator sends the new intent on
+turn 3 or 4. Its `3.70` MTTC is close to that lower bound.
 
-The structural ceiling is `0.9825` — perfect hit rate and MRR at the protocol's
-own earliest-conversion floor of MTTC 1.88. This agent reaches **98.9%** of it.
+Given the evaluator's earliest possible MTTC of `1.88`, a perfect hit rate and
+MRR would produce a score of `0.9825`. The agent reaches 98.9% of that ceiling.
 
-### Ablation (`python3 -m submission.scripts.ablate`)
+### Ablation
 
-| Configuration | Score | HR@10 | MRR | MTTC | s/turn | cost |
+Run the ablation with:
+
+```bash
+python3 -m submission.scripts.ablate
+```
+
+| Configuration | Score | HR@10 | MRR | MTTC | s/turn | Cost |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | deterministic only | **0.9718** | 1.0000 | 0.9746 | 2.03 | 0.004 | $0 |
-| deterministic, always top-10 | 0.9065 | 1.0000 | 0.7235 | 1.52 | 0.003 | $0 |
-| + dense lane | 0.9713 | 1.0000 | 0.9739 | 2.04 | 0.28¹ | ~$0 |
-| + LLM rerank | 0.9712 | 1.0000 | 0.9730 | 2.04 | 0.36 | $0.017 |
+| deterministic, always top 10 | 0.9065 | 1.0000 | 0.7235 | 1.52 | 0.003 | $0 |
+| dense lane | 0.9713 | 1.0000 | 0.9739 | 2.04 | 0.28¹ | about $0 |
+| LLM rerank | 0.9712 | 1.0000 | 0.9730 | 2.04 | 0.36 | $0.017 |
 | full pipeline | 0.9710 | 1.0000 | 0.9727 | 2.04 | 0.57 | $0.019 |
 
-¹ 0.005 s/turn when the query-embedding cache is warm.
+¹ With a warm query embedding cache, the dense lane takes `0.005` seconds per
+turn.
 
-**Read this honestly: on the clean public simulator the LLM and dense lanes are
-neutral.** The deterministic core is already at the ceiling, and there is
-nothing left for them to add. The emission gate is worth `+0.0652`, by far the
-largest single lever.
+The deterministic core is already near the public evaluator's ceiling, so
+dense retrieval and the LLM do not improve the clean public score. The emission
+gate does. Returning one result while questioning adds `0.0652` compared with
+always returning ten.
 
-We kept the lanes because the public simulator tests one narrow condition —
-verbatim quoting — and the specification explicitly reserves the right to
-paraphrase. §4 measures what happens when it does.
+The evaluator specification permits paraphrased customer replies. The next
+experiment measures that case.
 
----
+## Paraphrase stress test
 
-## 4. Paraphrase stress test
+`submission.scripts.stress_paraphrase` uses the evaluator's simulator and
+scoring code. It changes only the text sent to the agent. Ground truth and the
+constraint disclosure policy stay fixed.
 
-`python3 -m submission.scripts.stress_paraphrase` reuses the evaluator's own simulator and
-scoring and rewrites only the text handed to the agent. Ground truth and
-disclosure policy are untouched.
+- Level 0 keeps the evaluator's verbatim wording.
+- Level 1 rewrites template text but keeps each constraint intact. For example,
+  `"A key requirement is:"` becomes `"I really need"`.
+- Level 2 also rewrites constraints. For example, `"100% Cotton"` becomes
+  `"all Cotton"`, and `"Machine Wash"` becomes `"safe to machine wash"`.
 
-- **Level 0** — verbatim, matches the official evaluator.
-- **Level 1** — template scaffolding reworded (`"A key requirement is:"` →
-  `"I really need"`), constraints intact.
-- **Level 2** — constraints themselves reworded (`"100% Cotton"` → `"all
-  Cotton"`, `"Machine Wash"` → `"safe to machine wash"`), so exact keys break.
-
-Measured over 40 sessions:
+Results over 40 sessions:
 
 | Configuration | L0 verbatim | L1 template | L2 constraints |
 | --- | ---: | ---: | ---: |
 | deterministic only | 0.9752 | 0.6445 | 0.5884 |
-| dense + LLM recovery | 0.9748 | **0.8728** | **0.7484** |
-| *recovery* | *−0.0004* | ***+0.2283*** | ***+0.1600*** |
+| dense plus LLM recovery | 0.9748 | **0.8728** | **0.7484** |
+| recovery | -0.0004 | **+0.2283** | **+0.1600** |
 
-**This is the answer to §3.** The deterministic core loses 40% of its score the
-moment the customer stops quoting the catalog. The dense and LLM lanes cost
-nothing in accuracy on the clean simulator and recover roughly a third of that
-loss when it degrades — the LLM extractor recovers constraints the template
-parser cannot see, and the dense lane keeps ranking usable when no exact key
-resolves at all.
+Exact retrieval loses much of its advantage once replies stop quoting catalog
+text. Dense retrieval and LLM extraction recover `0.2283` at level 1 and
+`0.1600` at level 2, with a `0.0004` loss on verbatim input. The extractor
+recovers constraints missed by the template parser. Dense retrieval supplies a
+usable ranking when no exact key resolves.
 
-Neither lane is decoration, and neither is tuned for the leaderboard. They are
-the difference between a system that scores well on this simulator and one that
-still works on the next one.
+## Decisions backed by measurements
 
----
+### Decay only competing slots
 
-## 5. Design decisions that measurement changed
+An intent override might appear to invalidate everything the customer said
+earlier. In this evaluator, the old preference and its replacement come from
+the same target product. Earlier constraints that describe other attributes
+are still valid. The agent reduces the weight only of slots that compete for
+the replaced attribute.
 
-Three places where the obvious implementation was wrong and the numbers said so.
+### Keep synthetic constraints out of exact lookup
 
-**Slot decay is attribute-scoped, not global.** The natural reading of "intent
-override" is to decay everything said before it. That is wrong here: the
-simulator draws the replaced preference from the same intent card as its
-replacement, so it still describes the target. Blanket decay discards valid
-evidence. Only slots competing for the same attribute lose weight.
+The simulator derives a bare material, a `"color: x"` tag, and a
+`"budget around $x"` note instead of quoting those values. Case-insensitive
+trigram matching once resolved `"color: black"` to a literal catalog key,
+`"Color: Black"`, whose posting list omitted the target. The agent now uses
+derived constraints as filters, not exact keys.
 
-**Synthetic constraints are filters, never keys.** The simulator *derives* a
-bare material word, a `"color: x"` tag and a `"budget around $x"` note rather
-than quoting them. Because trigram matching is case-insensitive, `"color:
-black"` was resolving to a literal catalog key `"Color: Black"` held by a
-different set of products — excluding the true target from its own candidate
-pool. Fixing this and the back-fill below took the core from `0.9028` to
-`0.9718` and hit rate from `0.94` to `1.00`.
+That correction, together with candidate backfilling, raised the core score
+from `0.9028` to `0.9718` and hit rate from `0.94` to `1.00`.
 
-**The LLM reranker had to be demoted.** Measured over 60 sessions, a reranker
-told to judge semantic fit moved the true target *down* 24 times against 8 up.
-The cause is structural: candidates in a tied tier already satisfy every stated
-constraint, so semantic fit no longer discriminates, and the model was
-overriding the popularity prior that does. Two changes fixed it — the prompt now
-states what actually separates the candidates, and the caller fuses the model's
-order with the retrieval order by weighted RRF instead of replacing it. Same
-measurement after: 2 worse, 1 better, 42 unchanged.
+### Treat LLM reranking as advice
 
----
+In a 60-session measurement, a semantic reranker moved the target down 24 times
+and up 8 times. The tied candidates already met every stated constraint, so the
+model could not distinguish them on semantic fit. It also displaced the
+popularity prior, which remained useful within the tie.
 
-## 6. Setup and reproduction
+The prompt now describes the remaining differences between candidates, and the
+agent combines the model order with retrieval through weighted reciprocal rank
+fusion. After that change, the model moved the target down twice, up once, and
+left it unchanged 42 times.
 
-### Package layout
+## Setup
+
+### Files
 
 ```text
 submission/
-  agent.py            entry point - exports Agent
+  agent.py            entry point, exports Agent
   requirements.txt    numpy only
-  README.md           this file (method, models, cost, limitations)
-  src/                implementation
-    agent.py            orchestrator: parse -> state -> retrieve -> clarify -> emit
-    config.py           every tunable, all overridable by environment variable
-    catalog.py          catalog loading + evaluator-identical normalization
-    fusion.py           tiered ranking and lane fusion
-    llm.py              gated LLM stages (extract / rerank / message)
-    openrouter.py       stdlib HTTP client, retries, usage metering, embed cache
-    indexes/            exact.py  lexical.py  priors.py  dense.py
-    dialogue/           parser.py  slots.py  router.py  clarify.py  memory.py
-  scripts/            build_embeddings · evaluate · ablate · demo · demo_ui · stress_paraphrase
-  ui/                 dependency-free browser demo assets
-  tests/              unit and demo-adapter tests
-  docs/               ablation + paraphrase-stress result files
+  README.md           method, results, setup, cost, and limitations
+  src/
+    agent.py          turn orchestration
+    config.py         environment-backed settings
+    catalog.py        catalog loading and evaluator-compatible normalization
+    fusion.py         tiered ranking and lane fusion
+    llm.py            extraction, reranking, and message generation
+    openrouter.py     HTTP client, retries, usage metering, and embed cache
+    indexes/          exact, lexical, prior, and dense indexes
+    dialogue/         parsing, slots, routing, clarification, and memory
+  scripts/            evaluation, ablation, demos, and embedding tools
+  ui/                 browser demo assets with no package dependencies
+  tests/              unit and demo adapter tests
+  docs/               saved ablation and paraphrase results
 ```
 
-`starter/agent.py` at the repository root is a one-line shim re-exporting this
-`Agent`, so the stock harness command keeps working unchanged.
+At the repository root, `starter/agent.py` reexports this `Agent`, so the stock
+harness command needs no changes.
 
 ### Install and run
 
-Python 3.10 or later. Only `numpy` is required beyond the standard library.
+Run all commands from the repository root.
 
 ```bash
 pip install -r submission/requirements.txt
 
-# catalog (see the challenge README for the release download)
-gzip -dk catalog.jsonl.gz && mv catalog.jsonl data/catalog.jsonl
+# Download the release catalog described in the challenge README.
+gzip -dk catalog.jsonl.gz
+mv catalog.jsonl data/catalog.jsonl
 
-# credentials - never committed. Optional: omit for offline mode.
-cp .env.example .env && echo "OPEN_ROUTER_API_KEY=sk-or-..." >> .env
+# Optional. Omit this file to run offline.
+cp .env.example .env
+echo "OPEN_ROUTER_API_KEY=sk-or-..." >> .env
 
-# one-off: embed the catalog (109 s, $0.05, cached under data/cache/)
+# Required once for dense retrieval. The output is cached under data/cache/.
 python3 -m submission.scripts.build_embeddings
 ```
 
-**One command to run the agent in the official harness:**
+Run the official evaluator:
 
 ```bash
 python3 -m evaluator.local_evaluator
 ```
 
-Supporting evidence:
+Reproduce the supporting measurements and demos:
 
 ```bash
-python3 -m submission.scripts.evaluate            # scored run + cost/latency profile
-python3 -m submission.scripts.ablate              # per-lane contribution
-python3 -m submission.scripts.stress_paraphrase   # robustness under rewording
+python3 -m submission.scripts.evaluate
+python3 -m submission.scripts.ablate
+python3 -m submission.scripts.stress_paraphrase
 python3 -m submission.scripts.demo --scenario intent_override
-python3 -m submission.scripts.demo_ui              # browser conversation + live trace
+python3 -m submission.scripts.demo_ui
 python3 -m unittest discover -s submission/tests -t .
 ```
 
-All commands run from the repository root.
-
 ### Browser demo
+
+Start the demo server with:
 
 ```bash
 python3 -m submission.scripts.demo_ui
 ```
 
-The page opens at `http://127.0.0.1:8765`. Evaluator mode runs the official
-customer simulator against `Agent`; shopper mode sends typed messages to the
-same instance. The right panel reads the agent's turn trace and shows parsing,
-slots, route confidence, candidate-pool narrowing, lane gates, emission policy,
-latency, and the evaluator's hidden target. Use `--offline` to force the fully
-deterministic path, or `--no-browser` when running on a remote machine.
+It opens `http://127.0.0.1:8765`. Evaluator mode runs the official customer
+simulator. Shopper mode sends typed messages to the same `Agent` class. The
+trace panel shows parsed constraints, slot state, route confidence, candidate
+pool changes, retrieval gates, emission policy, latency, and the evaluator's
+hidden target.
+
+Pass `--offline` to disable remote calls or `--no-browser` when running on a
+remote machine.
 
 ### Configuration
 
-Every knob lives in `submission/src/config.py` and can be overridden by environment
-variable — no code edits needed inside the harness.
+Settings live in `submission/src/config.py`. Each one can be overridden with an
+environment variable.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `TECHJAM_USE_DENSE` | `1` | dense embedding lane |
-| `TECHJAM_USE_LLM_RERANK` | `1` | advisory LLM reranker |
-| `TECHJAM_USE_LLM_EXTRACT` | `1` | LLM slot extraction on parse failure |
-| `TECHJAM_USE_LLM_MESSAGE` | `1` | natural clarification text (unscored) |
-| `TECHJAM_EMBED_MODEL` | `baai/bge-m3` | embedding model |
-| `TECHJAM_CHAT_MODEL` | `google/gemini-2.5-flash-lite` | chat model |
+| `TECHJAM_USE_DENSE` | `1` | enables dense retrieval |
+| `TECHJAM_USE_LLM_RERANK` | `1` | enables advisory LLM reranking |
+| `TECHJAM_USE_LLM_EXTRACT` | `1` | enables LLM extraction after parse failure |
+| `TECHJAM_USE_LLM_MESSAGE` | `1` | enables generated clarification text |
+| `TECHJAM_EMBED_MODEL` | `baai/bge-m3` | selects the embedding model |
+| `TECHJAM_CHAT_MODEL` | `google/gemini-2.5-flash-lite` | selects the chat model |
 
-### Network access disclosure
+## Network access
 
-**This submission does not require network access.** It runs in either mode:
+The agent does not require network access during evaluation.
 
 | Mode | Trigger | Score | Cost |
 | --- | --- | ---: | ---: |
-| Offline | `OPEN_ROUTER_API_KEY` unset, **or** all four `TECHJAM_USE_*` set to `0` | `0.9718` | $0 |
-| Full | key present (default) | `0.9709` | $0.0001/session |
+| offline | no `OPEN_ROUTER_API_KEY`, or all four `TECHJAM_USE_*` values set to `0` | 0.9718 | $0 |
+| full | API key present | 0.9709 | $0.0001 per session |
 
-The offline path is not a degraded stub — it is the same retrieval core, and on
-the public set it scores *marginally higher* than the full pipeline (§3). The
-LLM and embedding lanes earn their place under paraphrase (§4), not on the clean
-simulator.
+Offline mode uses the same deterministic retrieval core as full mode. It scores
+slightly higher on the verbatim public set. Dense retrieval and the LLM help on
+paraphrased input, as shown in the stress test.
 
-The fallback is automatic, not a separate code path: every remote call returns
-`None` on failure and its caller proceeds deterministically, so a missing key,
-a revoked credential, a timeout, or a blocked egress all degrade to the offline
-behaviour without raising. Measured 0 errors across 513 calls in the scored run.
+The fallback happens inside each remote stage. A missing or revoked key, blocked
+network access, or timeout returns control to the deterministic caller without
+raising an error. The scored run completed 513 remote calls with no errors.
 
-The one prerequisite for the dense lane is that `python3 -m
-submission.scripts.build_embeddings` has been run once while online; the cached
-vectors under `data/cache/` are then read from disk with no further calls. If
-the cache is absent and the network is unavailable, the dense lane disables
-itself and the agent runs the offline path.
+Dense retrieval requires one online preparation step:
 
----
+```bash
+python3 -m submission.scripts.build_embeddings
+```
 
-## 7. Model choice, cost, and latency
+This command writes cached vectors under `data/cache/`. Later runs read them
+from disk. If the cache is absent and the network is unavailable, the agent
+disables dense retrieval and continues offline.
 
-| | Choice | Why |
+## Models, cost, and latency
+
+| Stage | Model | Reason |
 | --- | --- | --- |
-| Embeddings | `baai/bge-m3` (1024-dim) | Strongest retrieval model on OpenRouter at $0.01/Mtok; 8k context handles long product blobs |
-| Chat | `google/gemini-2.5-flash-lite` | $0.10/$0.40 per Mtok, sub-second latency, native structured outputs |
+| embeddings | `baai/bge-m3`, 1024 dimensions | $0.01 per million tokens and an 8k context window for long product records |
+| chat | `google/gemini-2.5-flash-lite` | $0.10 per million input tokens, $0.40 per million output tokens, structured output, and subsecond responses |
 
-**Cost.** One-off catalog embedding: **$0.049** for 50,000 products (4.87M
-tokens, 109 s at ~460 docs/s). Per scored session: **$0.0001** at full
-pipeline. A full 200-session run costs **$0.019**; the 800-session private set
-would cost roughly **$0.08**. Deterministic mode costs **$0**.
+Embedding all 50,000 products once costs `$0.049`. The run processes 4.87
+million tokens in 109 seconds, about 460 products per second. Full mode costs
+`$0.0001` per scored session. The 200-session public run costs `$0.019`, and an
+800-session run would cost about `$0.08`. Offline mode costs nothing.
 
-**Latency.** Index build 7.5 s (including the cached 205 MB vector load).
-Per agent turn: 4 ms deterministic, 0.57 s full pipeline. Median session is
-~2 turns.
+Index construction takes 7.5 seconds, including loading the cached 205 MB vector
+file. A deterministic agent turn takes 4 milliseconds. A full-pipeline turn
+takes 0.57 seconds, and the median session lasts about two turns.
 
-**Footprint.** 205 MB resident for vectors plus ~400 MB for the text indexes.
-No vector database, no external services beyond OpenRouter, single process.
+The process uses 205 MB for dense vectors and about 400 MB for text indexes. It
+does not need a vector database or any service other than the optional
+OpenRouter calls.
 
----
+## Limitations
 
-## 8. Limitations
-
-- **The agent models the simulator, not shoppers.** The open probe and the
-  verbatim index exploit a deterministic disclosure policy. Both would be worth
-  far less against real customers, where §4's level-2 numbers are the honest
-  guide to expected behaviour.
-- **The popularity prior is a sampling artefact.** It is a property of 5-core
-  leave-last-out sampling, not of shopper behaviour. It transfers to the private
-  split because the split is generated the same way; it would not transfer to a
-  live catalog.
-- **A residual tail is irreducible by constraints alone.** Products whose entire
-  intent card is boilerplate (`"100% Cotton"`, `"Imported"`, `"Button closure"`)
-  have posting lists in the thousands. Only priors separate them.
-- **Question-value estimation is only as good as its observables.** EIG is
-  computed over attributes the catalog exposes (material, colour, brand,
-  category, price band); attributes visible only in free text are invisible to
-  it and fall back to the open probe.
+- The agent is tuned to the evaluator's disclosure policy. Real shoppers do not
+  quote catalog fields consistently, so the level 2 stress result is a better
+  estimate of behavior on free-form input.
+- The popularity prior comes from the evaluator's 5-core leave-last-out
+  sampling. It should transfer to a private split generated the same way, but
+  it is not evidence of real shopper preference.
+- Some intent cards contain only common values such as `"100% Cotton"`,
+  `"Imported"`, and `"Button closure"`. Their posting lists contain thousands
+  of products, so catalog priors must break the tie.
+- Expected information gain covers attributes represented in the catalog:
+  material, color, brand, category, and price band. For attributes found only
+  in free text, the agent falls back to an open question.
