@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from submission.scripts.demo_ui import DemoApplication
+from submission.src.dialogue.nlu import INTENT_REVISION, Interpretation, NLConstraint
 from submission.tests.test_agent import make_catalog
 
 
@@ -75,6 +76,28 @@ class DemoApplicationTest(unittest.TestCase):
         self.assertEqual(updated["state"]["category"], "tops tees")
         self.assertEqual(updated["trace"]["route"], "buying")
         self.assertTrue(updated["messages"][0]["agent"]["recommendations"])
+
+    def test_llm_color_revision_removes_old_evidence(self) -> None:
+        session = self.app.create_session({"mode": "human"})
+        self.app.turn(session["session_id"], {"message": "I need red shoes."})
+
+        self.app.agent.llm.interpret = lambda *args: Interpretation(
+            intent=INTENT_REVISION,
+            constraints=[
+                NLConstraint(
+                    text="color: black", attribute="color", replace=True,
+                ),
+            ],
+            source="llm",
+        )
+        updated = self.app.turn(
+            session["session_id"], {"message": "I changed my mind about the color."},
+        )
+
+        evidence = {slot["text"] for slot in updated["trace"]["slots"]}
+        self.assertEqual(updated["state"]["color"], "black")
+        self.assertIn("color: black", evidence)
+        self.assertNotIn("color: red", evidence)
 
 
 if __name__ == "__main__":

@@ -101,16 +101,15 @@ class RevisionTest(unittest.TestCase):
         self.assertEqual(constraint.attribute, "color")
         self.assertTrue(constraint.replace)
 
-    def test_revision_decays_competing_slot(self) -> None:
+    def test_revision_replaces_competing_slot(self) -> None:
         state = SlotState()
         state.add("color: red", turn=2, indexed=False, attribute="color")
         result = interpret_rules("go for blue instead")
         for item in result.constraints:
             state.add(item.text, turn=3, indexed=False,
-                      override=item.replace, attribute=item.attribute)
-        red = state.slots["color: red"]
+                      replace=item.replace, attribute=item.attribute)
         blue = state.slots["color: blue"]
-        self.assertLess(red.weight, 1.0)          # decayed
+        self.assertNotIn("color: red", state.slots)
         self.assertGreaterEqual(blue.weight, 1.0)  # fresh
         self.assertEqual(state.color, "blue")      # hard filter follows the revision
 
@@ -120,7 +119,7 @@ class RevisionTest(unittest.TestCase):
         result = interpret_rules("actually make it green")
         for item in result.constraints:
             state.add(item.text, turn=3, indexed=False,
-                      override=item.replace, attribute=item.attribute)
+                      replace=item.replace, attribute=item.attribute)
         self.assertEqual(state.slots["leather"].weight, 1.04)  # untouched
 
 

@@ -259,10 +259,17 @@ class Agent:
                 state.add_avoid(item.text)
                 continue
             key = self.exact.resolve(item.text)
+            has_prior_value = any(
+                slot.attribute == item.attribute and slot.turn < turn
+                for slot in state.slots.values()
+            )
+            replace = item.replace or is_revision or (
+                item.attribute in {"color", "budget"} and has_prior_value
+            )
             state.add(key or item.text, turn, indexed=key is not None,
-                      override=item.replace or is_revision,
                       decay=self.config.slot_decay,
-                      attribute=item.attribute)
+                      attribute=item.attribute,
+                      replace=replace)
             added_evidence = True
 
         # Only evidence-bearing turns feed the lexical and dense lanes; meta

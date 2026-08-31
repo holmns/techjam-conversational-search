@@ -2,12 +2,11 @@
 
 Every disclosed constraint becomes a weighted slot. Two behaviours matter:
 
-*Override handling.* When the customer replaces a preference, the naive move is
-to decay everything said earlier. That is wrong here and measurably harmful: the
-simulator draws the "old" preference from the same intent card as the new one, so
-it still describes the target. Decay is therefore **attribute-scoped** -- only
-slots competing with the new value for the same attribute lose weight. A slot
-about material is untouched when the customer revises a colour.
+*Override handling.* The simulator draws the "old" preference from the same
+intent card as the new one, so its override path lowers the old slot's weight
+without discarding it. Natural-language corrections have different semantics:
+the new value removes earlier values for that attribute. In both paths, a color
+revision leaves material and other unrelated evidence untouched.
 
 *Recency.* A very mild recency bonus breaks ties toward what the customer said
 most recently without discarding earlier evidence.
@@ -89,23 +88,44 @@ class SlotState:
 
     # ------------------------------------------------------------------ add
     def add(self, text: str, turn: int, indexed: bool, override: bool = False,
-            decay: float = 0.55, attribute: str | None = None) -> None:
-        """Record a constraint, decaying only slots that compete with it.
+            decay: float = 0.55, attribute: str | None = None,
+            replace: bool = False) -> None:
+        """Record a constraint and handle simulator or real-user revisions.
 
         `attribute` overrides the lexical guess when the caller (the NLU path)
         already knows what the constraint is about -- "go for blue instead"
-        must decay the earlier *color*, whatever classify() thinks of "blue".
+        must replace the earlier *color*, whatever classify() thinks of "blue".
+
+        Simulator overrides use `override` because the earlier value still
+        describes the evaluator target and should only lose weight. Real-user
+        corrections use `replace` because the old value is no longer evidence.
         """
         text = text.strip()
         if not text:
             return
         attribute = attribute or classify(text)
+
+        if replace:
+            self.override_seen = True
+            if attribute == "material":
+                self.material = None
+            elif attribute == "color":
+                self.color = None
+            elif attribute == "budget":
+                self.price = None
+            superseded = [
+                key for key, slot in self.slots.items()
+                if slot.attribute == attribute and slot.text != text
+            ]
+            for key in superseded:
+                del self.slots[key]
+
         self._absorb_synthetic(text, attribute)
         # Belt and braces: a simulator-derived phrase is a filter, never a key.
         if is_synthetic_constraint(text):
             indexed = False
 
-        if override:
+        if override and not replace:
             self.override_seen = True
             for slot in self.slots.values():
                 if slot.attribute == attribute and slot.text != text:
